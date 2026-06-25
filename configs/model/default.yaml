@@ -1,0 +1,50 @@
+# Model Configuration
+world_model:
+  num_atom_types: 100
+  hidden_dim: 512
+  num_layers: 8
+  num_heads: 8
+  top_n_hotspots: 10
+  num_fragment_types: 50
+  max_atoms: 512
+
+planner:
+  hidden_dim: 512
+  vocab_size: 200
+  num_layers: 6
+  num_heads: 8
+  max_atoms: 30
+  max_steps: 50
+
+refiner:
+  hidden_dim: 256
+  num_layers: 6
+  num_heads: 8
+  num_timesteps: 1000
+  refine_steps: 10
+
+constraint:
+  enforce_valence: true
+  enforce_hybridization: true
+  min_bond_length: 0.8
+  max_bond_length: 2.0
+  steric_clash_threshold: 1.5
+  max_conformational_energy: 100.0
+  max_strain_energy: 50.0
+  h_bond_min_length: 2.5
+  h_bond_max_length: 3.5
+
+scoring:
+  hidden_dim: 512
+
+affinity:
+  hidden_dim: 256
+  num_gnn_layers: 4
+  num_heads: 8
+
+search:
+  beam_width: 10
+  max_depth: 20
+  num_simulations: 100
+  exploration_constant: 1.41
+  epsilon_greedy: 0.1

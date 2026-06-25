@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MoLego — Interaction-driven Geometric Molecular World Model</title>
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+
+<canvas id="particle-canvas"></canvas>
+
+<div class="toast-container" id="toast-container"></div>
+
+<header class="header">
+  <div class="header-left">
+    <div class="logo">MoLego</div>
+    <div class="logo-sub">
+      Interaction-driven Geometric Molecular World Model<br>
+      以蛋白质口袋相互作用场为核心的几何分子世界模型与规划代理
+    </div>
+  </div>
+  <div class="header-right">
+    <span id="platform-badge" class="badge badge-blue">检测中…</span>
+    <span id="gpu-badge" class="badge badge-orange">GPU: --</span>
+  </div>
+</header>
+
+<div class="container">
+  <nav class="tabs" role="tablist">
+    <button type="button" class="tab active" data-tab="intro" role="tab" aria-selected="true">介绍</button>
+    <button type="button" class="tab" data-tab="architecture" role="tab" aria-selected="false">架构</button>
+    <button type="button" class="tab" data-tab="params" role="tab" aria-selected="false">参数</button>
+    <button type="button" class="tab" data-tab="fragments" role="tab" aria-selected="false">碎片库</button>
+    <button type="button" class="tab" data-tab="training" role="tab" aria-selected="false">训练</button>
+    <button type="button" class="tab" data-tab="inference" role="tab" aria-selected="false">推理</button>
+    <button type="button" class="tab" data-tab="logs" role="tab" aria-selected="false">日志</button>
+    <button type="button" class="tab" data-tab="config" role="tab" aria-selected="false">配置</button>
+  </nav>
+
+  <!-- ────── 介绍 ────── -->
+  <section id="tab-intro" class="tab-content active" role="tabpanel">
+    <div class="intro-hero">
+      <div class="intro-kicker">MoLego · Interaction-driven World Model</div>
+      <h1>在相互作用场中「完成结合态」，而不仅是生成分子</h1>
+      <p class="intro-lead">
+        MoLego 将药物设计表述为<strong>相互作用规划（interaction planning）</strong>：
+        以 SE(3) 等变口袋编码与相互作用场为感知基础，自回归离散化学操作与扩散几何精修分工协作，
+        在<strong>实时几何与能量硬约束</strong>下逐步逼近低能、可对接的结合态。分子是满足相互作用需求的物理载体，而非孤立生成目标。
+      </p>
+      <div class="intro-cta">
+        <button type="button" class="btn-hero btn-hero-primary" onclick="switchTab('architecture')">查看三层架构</button>
+        <button type="button" class="btn-hero btn-hero-secondary" onclick="switchTab('params')">参数量与分层</button>
+        <button type="button" class="btn-hero btn-hero-secondary" onclick="switchTab('training')">进入训练</button>
+        <button type="button" class="btn-hero btn-hero-secondary" onclick="switchTab('inference')">进入推理</button>
+        <button type="button" class="btn-hero btn-hero-secondary" onclick="switchTab('fragments')">碎片库</button>
+      </div>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:24px">
+      <div class="stat-card">
+        <div class="stat-icon blue">🧬</div>
+        <div>
+          <div class="card-title">总参数规模</div>
+          <div class="card-value" style="font-size:20px">77.49M</div>
+          <div class="card-detail">World 21.94M + AR 44.52M + Refine 7.97M + Aux</div>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon green">📁</div>
+        <div>
+          <div class="card-title">训练数据</div>
+          <div class="card-value" style="font-size:20px">~110K 对</div>
+          <div class="card-detail">PDBbind + CrossDocked · 伪轨迹扩增</div>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon purple">💾</div>
+        <div>
+          <div class="card-title">Checkpoints</div>
+          <div class="card-value" id="ckpt-count" style="font-size:20px">--</div>
+          <div class="card-detail">项目 checkpoints 目录</div>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon orange">⚡</div>
+        <div>
+          <div class="card-title">任务状态</div>
+          <div class="card-value" id="task-status" style="font-size:20px">空闲</div>
+          <div class="card-detail">训练 / 推理进程</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:22px">
+      <div class="flow-section-title">🧭 三层模块化数据流（摘要）</div>
+      <div class="pipeline-wrap">
+        <div class="pipeline-card" data-step="Layer 1">
+          <h3>相互作用世界模型</h3>
+          <p>SE(3) 口袋编码 → 相互作用场解析 → 多热点并行候选。学习口袋几何与交互物理先验。</p>
+          <div class="pipeline-modules">
+            <span class="pill">SE(3)-Transformer</span>
+            <span class="pill">Field Analyzer</span>
+            <span class="pill">Multi-Hotspot</span>
+          </div>
+        </div>
+        <div class="pipeline-card" data-step="Layer 2">
+          <h3>分子规划器（AR）</h3>
+          <p>Chemical action + 碎片词汇 + 连接几何；树搜索（Beam / MCTS）在离散化学空间探索。</p>
+          <div class="pipeline-modules">
+            <span class="pill">Fragment Gen</span>
+            <span class="pill">Action / Attach</span>
+            <span class="pill">Tree Search</span>
+          </div>
+        </div>
+        <div class="pipeline-card" data-step="Layer 3">
+          <h3>几何构建与精修</h3>
+          <p>硬约束引擎实时屏蔽非法操作；Diffusion 只做 3D 与扭转精修（参考 TargetDiff 末段策略）。</p>
+          <div class="pipeline-modules">
+            <span class="pill">Constraint</span>
+            <span class="pill">Diffusion</span>
+            <span class="pill">Vina / Affinity</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="flow-section-title" style="margin-bottom:16px">✨ 核心创新点</div>
+    <div class="innov-grid" style="margin-bottom:24px">
+      <div class="innov-card">
+        <span class="tag">范式</span>
+        <h4>相互作用规划，而非纯生成</h4>
+        <p>显式以 interaction field 与完成度隐空间驱动策略；与传统「先生成再对接」路线解耦。</p>
+      </div>
+      <div class="innov-card">
+        <span class="tag">几何</span>
+        <h4>生成时实时硬约束</h4>
+        <p>价态、键长键角、碰撞、氢键几何、应变能等在校验中 mask，避免事后修补无效化学。</p>
+      </div>
+      <div class="innov-card">
+        <span class="tag">结构</span>
+        <h4>AR 离散规划 + Diffusion 连续精修</h4>
+        <p>离散化学决策与连续 3D 去噪解耦：规划负责「是什么」，扩散负责「摆到哪」。</p>
+      </div>
+      <div class="innov-card">
+        <span class="tag">探索</span>
+        <h4>多热点并行与树搜索</h4>
+        <p>全口袋多位点覆盖 + Beam / MCTS / ε-greedy，提高相互作用满足度与多样性。</p>
+      </div>
+      <div class="innov-card">
+        <span class="tag">数据</span>
+        <h4>强归纳偏置 + 伪轨迹扩增</h4>
+        <p>在十万级 3D 对数据约束下，以 pseudo trajectory 放大可学习的中途交互状态。</p>
+      </div>
+      <div class="innov-card">
+        <span class="tag">训练</span>
+        <h4>分阶段模块化 + 轻量联合</h4>
+        <p>四阶段独立训练再 joint finetune，抑制端到端不稳定与显存爆炸。</p>
+      </div>
+    </div>
+
+    <div class="compare-box" style="margin-bottom:24px">
+      <strong>与传统片段 / SMILES 生成器的区别</strong><br>
+      传统方法多止于「生成分子序列或坐标」；MoLego 强调在 pocket 诱导的 interaction field 中<strong>逐步完成 binding state</strong>，
+      并由统一 MolecularState 贯穿规划、扩散、搜索、评分与对接评估。
+      <div class="mono-line">传统: 生成器 → 分子  ·  MoLego: World model → 规划 + 硬约束 + 精修 → 结合态</div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="section-header">🔬 分阶段训练（摘要）</div>
+        <div class="train-stage" onclick="this.classList.toggle('expanded')">
+          <div class="train-stage-header">
+            <span class="train-stage-name">Stage 1 · Interaction Foundation</span>
+            <span class="train-stage-meta">50 ep · lr=1e-4 · bs=16</span>
+          </div>
+          <div class="train-stage-detail">
+            <b>目标：</b>SE(3) Pocket Encoder + Interaction Field Analyzer + Multi-Hotspot Engine。<br>
+            <b>损失：</b>热点 CE、场强 MSE、类型 CE、H-bond、几何可行性等。
+          </div>
+        </div>
+        <div class="train-stage" onclick="this.classList.toggle('expanded')">
+          <div class="train-stage-header">
+            <span class="train-stage-name">Stage 2 · AR Molecular Planner</span>
+            <span class="train-stage-meta">30 ep · lr=5e-5 · bs=8</span>
+          </div>
+          <div class="train-stage-detail">
+            <b>目标：</b>AR Fragment Generator、Chemical Action、规划控制器。<br>
+            <b>策略：</b>Teacher forcing + KL；Action / Fragment / 几何 / 能量多任务。
+          </div>
+        </div>
+        <div class="train-stage" onclick="this.classList.toggle('expanded')">
+          <div class="train-stage-header">
+            <span class="train-stage-name">Stage 3 · Diffusion Geometric Refiner</span>
+            <span class="train-stage-meta">20 ep · lr=1e-5 · bs=4</span>
+          </div>
+          <div class="train-stage-detail">
+            <b>目标：</b>扩散几何精修；TargetDiff 式末段采样。<br>
+            <b>损失：</b>噪声 MSE、扭转与坐标重建。
+          </div>
+        </div>
+        <div class="train-stage" onclick="this.classList.toggle('expanded')">
+          <div class="train-stage-header">
+            <span class="train-stage-name">Stage 4 · Joint Finetune</span>
+            <span class="train-stage-meta">5 ep · lr=1e-6 · bs=4</span>
+          </div>
+          <div class="train-stage-detail">
+            <b>目标：</b>轻量联合优化各阶段损失加权，避免全量端到端重训。
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="section-header">📦 数据与路径</div>
+        <div class="info-box">
+          <strong>来源：</strong>PDBbind（精炼/核心）+ CrossDocked · 约 11 万高质量对<br>
+          <strong>扩增：</strong>pseudo trajectory，单配体多条轨迹，详见项目 readme。
+        </div>
+        <div id="data-info" style="font-size:13px;color:var(--text2)">加载中…</div>
+        <div style="margin-top:18px">
+          <div class="section-header" style="font-size:14px">参数 / 样本比（参考）</div>
+          <table class="param-table" style="font-size:12px">
+            <tr><td>模型总参数</td><td class="param-mono">77.49M</td></tr>
+            <tr><td>原始训练对</td><td class="param-mono">~110,000</td></tr>
+            <tr><td>扩增后轨迹（约）</td><td class="param-mono">~550,000</td></tr>
+          </table>
+          <div style="margin-top:10px;font-size:11px;color:var(--text3)">
+            数据相对稀疏时，强几何归纳偏置、伪轨迹与分阶段训练共同降低过拟合风险。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ────── 架构 ────── -->
+  <section id="tab-architecture" class="tab-content" role="tabpanel">
+    <div class="card" style="margin-bottom:18px">
+      <div class="section-header">🏗️ 系统架构总览 <span class="section-badge">API</span></div>
+      <p class="page-hint">
+        以下为后端 <code style="font-family:var(--mono);font-size:12px">/api/architecture</code> 返回的模块清单与参数量摘要。
+        完整理论与推理流水线见项目 <span class="inline-link" onclick="switchTab('intro')" role="button">介绍</span> 与 readme。
+      </p>
+      <div id="arch-stages" style="margin-bottom:18px"></div>
+      <div id="arch-view">加载中…</div>
+    </div>
+  </section>
+
+  <!-- ────── 参数 ────── -->
+  <section id="tab-params" class="tab-content" role="tabpanel">
+    <div class="card">
+      <div class="section-header">📐 模型参数精确统计 <span class="section-badge">精确计算</span></div>
+      <div class="info-box">
+        基于代码逐层计算。SE(3) 等变注意力采用双流架构（旋转不变标量流 + SE(3) 等变方向流），
+        hidden_dim=512，8 层注意力块，8 头。
+      </div>
+      <table class="param-table">
+        <thead>
+          <tr>
+            <th>模块</th>
+            <th>架构</th>
+            <th style="text-align:right">参数量</th>
+            <th style="text-align:right">占比</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="background:var(--accent-bg)">
+            <td colspan="4" style="font-weight:700;color:var(--accent);font-size:12px">Stage 1 · Interaction World Model</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;SE3PocketEncoder</td>
+            <td class="param-mono">8-layer SE(3)-Transformer, H=512, 8-head</td>
+            <td class="param-mono" style="text-align:right">20,468,364</td>
+            <td class="param-mono" style="text-align:right">26.5%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;InteractionFieldAnalyzer</td>
+            <td class="param-mono">intensity + type + hbond + priority heads</td>
+            <td class="param-mono" style="text-align:right">464,140</td>
+            <td class="param-mono" style="text-align:right">0.6%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;MultiHotspotExplorationEngine</td>
+            <td class="param-mono">scorer + fragment matcher + cluster</td>
+            <td class="param-mono" style="text-align:right">1,010,355</td>
+            <td class="param-mono" style="text-align:right">1.3%</td>
+          </tr>
+          <tr class="param-total">
+            <td>&nbsp;&nbsp;Stage 1 小计</td>
+            <td></td>
+            <td class="param-mono" style="text-align:right">21,942,859</td>
+            <td class="param-mono" style="text-align:right">28.5%</td>
+          </tr>
+          <tr style="background:var(--accent-bg)">
+            <td colspan="4" style="font-weight:700;color:var(--accent);font-size:12px">Stage 2 · AR Molecular Planner</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;Transformer Decoder</td>
+            <td class="param-mono">6-layer, H=512, 8-head, SwiGLU FFN=1408</td>
+            <td class="param-mono" style="text-align:right">25,602,048</td>
+            <td class="param-mono" style="text-align:right">33.1%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;ChemicalActionPredictor</td>
+            <td class="param-mono">4-layer Transformer, 11 actions</td>
+            <td class="param-mono" style="text-align:right">16,959,915</td>
+            <td class="param-mono" style="text-align:right">22.0%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;FragmentSelector</td>
+            <td class="param-mono">MLP, vocab=200</td>
+            <td class="param-mono" style="text-align:right">741,000</td>
+            <td class="param-mono" style="text-align:right">1.0%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;AttachmentPredictor</td>
+            <td class="param-mono">site head + bond head</td>
+            <td class="param-mono" style="text-align:right">197,765</td>
+            <td class="param-mono" style="text-align:right">0.3%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;GeometryPredictor</td>
+            <td class="param-mono">coord + torsion + energy heads</td>
+            <td class="param-mono" style="text-align:right">513,786</td>
+            <td class="param-mono" style="text-align:right">0.7%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;InteractionScorePredictor</td>
+            <td class="param-mono">MLP, sigmoid</td>
+            <td class="param-mono" style="text-align:right">131,585</td>
+            <td class="param-mono" style="text-align:right">0.2%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;seq_embedding + pos_encoding</td>
+            <td class="param-mono">vocab=200, pos=512</td>
+            <td class="param-mono" style="text-align:right">364,545</td>
+            <td class="param-mono" style="text-align:right">0.5%</td>
+          </tr>
+          <tr class="param-total">
+            <td>&nbsp;&nbsp;Stage 2 小计</td>
+            <td></td>
+            <td class="param-mono" style="text-align:right">44,516,644</td>
+            <td class="param-mono" style="text-align:right">57.5%</td>
+          </tr>
+          <tr style="background:var(--accent-bg)">
+            <td colspan="4" style="font-weight:700;color:var(--accent);font-size:12px">Stage 3 · Diffusion Geometric Refiner</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;DiffusionGeometricRefiner</td>
+            <td class="param-mono">6-layer DenoiseBlock, H=256, TargetDiff 10-step</td>
+            <td class="param-mono" style="text-align:right">7,970,243</td>
+            <td class="param-mono" style="text-align:right">10.3%</td>
+          </tr>
+          <tr style="background:var(--accent-bg)">
+            <td colspan="4" style="font-weight:700;color:var(--accent);font-size:12px">辅助模块</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;SurrogateAffinityPredictor</td>
+            <td class="param-mono">EquiBind GNN, H=256, 4-layer</td>
+            <td class="param-mono" style="text-align:right">2,401,539</td>
+            <td class="param-mono" style="text-align:right">3.1%</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;MolecularScoringSystem</td>
+            <td class="param-mono">interaction scorer + dimension weights</td>
+            <td class="param-mono" style="text-align:right">658,441</td>
+            <td class="param-mono" style="text-align:right">0.9%</td>
+          </tr>
+          <tr class="param-total">
+            <td style="font-size:14px">★ 模型总参数量</td>
+            <td></td>
+            <td class="param-mono" style="text-align:right;font-size:14px">77,489,726</td>
+            <td class="param-mono" style="text-align:right;font-size:14px">100%</td>
+          </tr>
+        </tbody>
+      </table>
+      <div style="margin-top:20px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">
+        <div style="background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;text-align:center">
+          <div style="font-size:11px;color:var(--text3);margin-bottom:4px;font-family:var(--mono)">Stage 1 (World Model)</div>
+          <div style="font-size:22px;font-weight:700;color:var(--accent);font-family:var(--font-display)">21.94M</div>
+          <div style="font-size:11px;color:var(--text3)">28.5%</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;text-align:center">
+          <div style="font-size:11px;color:var(--text3);margin-bottom:4px;font-family:var(--mono)">Stage 2 (AR Planner)</div>
+          <div style="font-size:22px;font-weight:700;color:var(--accent);font-family:var(--font-display)">44.52M</div>
+          <div style="font-size:11px;color:var(--text3)">57.5%</div>
+        </div>
+        <div style="background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;text-align:center">
+          <div style="font-size:11px;color:var(--text3);margin-bottom:4px;font-family:var(--mono)">Stage 3 (Refiner)</div>
+          <div style="font-size:22px;font-weight:700;color:var(--accent);font-family:var(--font-display)">7.97M</div>
+          <div style="font-size:11px;color:var(--text3)">10.3%</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ────── 碎片库 ────── -->
+  <section id="tab-fragments" class="tab-content" role="tabpanel">
+    <p class="page-hint">
+      数据源自代码库 <code style="font-family:var(--mono);font-size:12px">molego/planner/fragment_database.py</code> 中的
+      <strong>ALL_FRAGMENT_CATEGORIES</strong>：覆盖 BRICS、氢键供体/受体、疏水、芳香与杂环、极性基团、药效团、环系、连接子及与 Chemical Action 映射的碎片。
+      2D 结构由服务端 <strong>RDKit</strong> 按 SMILES 实时绘制（SVG）。若接口返回错误或无图，请确认已 <code style="font-family:var(--mono);font-size:12px">pip install -e .</code> 且安装 RDKit。
+    </p>
+    <div class="card frag-toolbar">
+      <input type="search" id="frag-search" class="form-input" placeholder="筛选：名称、SMILES、氢键类型、化学操作…" autocomplete="off">
+      <span id="frag-meta-line" class="badge badge-blue">加载中…</span>
+    </div>
+    <nav id="frag-nav" class="frag-nav" style="display:none"></nav>
+    <div id="frag-root">
+      <div class="info-box">正在从 <code style="font-family:var(--mono);font-size:12px">/api/fragments</code> 加载碎片与结构图…</div>
+    </div>
+  </section>
+
+  <!-- ────── 训练 ────── -->
+  <section id="tab-training" class="tab-content" role="tabpanel">
+    <p class="page-hint">
+      通过 Web API 在<strong> Linux + CUDA </strong>环境拉起训练进程；Windows 下可浏览状态与配置，启动训练会被禁用。
+      完整选项以 Hydra / CLI 为准。启动后请到 <span class="inline-link" onclick="switchTab('logs')" role="button">日志</span> 查看输出。
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <div class="section-header">🚀 启动训练</div>
+        <div class="form-group">
+          <label class="form-label" for="train-device">设备</label>
+          <select id="train-device" class="form-select">
+            <option value="cuda">CUDA (GPU)</option>
+            <option value="cpu">CPU</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="train-ckpt">Checkpoint 目录</label>
+            <input id="train-ckpt" class="form-input" value="./checkpoints">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="train-stage">训练阶段 (0=全部)</label>
+            <input id="train-stage" class="form-input" type="number" value="0" min="0" max="4">
+          </div>
+        </div>
+        <button id="btn-train" type="button" class="btn btn-primary" onclick="startTraining()">🚀 开始训练</button>
+        <div id="train-warning" class="warn-line">
+          ⚠️ 当前环境非 Linux：Web 端无法启动训练（设计为 Linux GPU 服务器执行）。
+        </div>
+      </div>
+      <div class="card">
+        <div class="section-header" style="font-size:14px">📋 训练任务</div>
+        <div id="task-list-train" style="font-size:13px;color:var(--text3)">暂无训练任务</div>
+        <p style="margin-top:14px;font-size:12px;color:var(--text3)">
+          推理任务见 <span class="inline-link" onclick="switchTab('inference')" role="button">推理</span> 页；全部任务仍可在下方日志关联查看。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ────── 推理 ────── -->
+  <section id="tab-inference" class="tab-content" role="tabpanel">
+    <p class="page-hint">
+      Web 端通过 <code style="font-family:var(--mono);font-size:12px">/api/infer</code> 调用项目 <code style="font-family:var(--mono);font-size:12px">infer</code> 子进程；
+      同样需要 Linux 环境。参数与 CLI 对齐程度以后端实现为准。
+    </p>
+    <div class="grid-2">
+      <div class="card">
+        <div class="section-header">🧪 启动推理</div>
+        <div class="form-group">
+          <label class="form-label" for="infer-device">设备</label>
+          <select id="infer-device" class="form-select">
+            <option value="cuda">CUDA (GPU)</option>
+            <option value="cpu">CPU</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="infer-ckpt">Checkpoint 路径</label>
+            <input id="infer-ckpt" class="form-input" placeholder="留空则使用最新">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="infer-num">生成分子数</label>
+            <input id="infer-num" class="form-input" type="number" value="10" min="1" max="100">
+          </div>
+        </div>
+        <button id="btn-infer" type="button" class="btn btn-primary" onclick="startInference()">🧪 开始推理</button>
+        <div id="infer-warning" class="warn-line">
+          ⚠️ 当前环境非 Linux：Web 端无法启动推理。
+        </div>
+      </div>
+      <div class="card">
+        <div class="section-header" style="font-size:14px">📋 推理任务</div>
+        <div id="task-list-infer" style="font-size:13px;color:var(--text3)">暂无推理任务</div>
+        <p style="margin-top:14px;font-size:12px;color:var(--text3)">
+          推理流水线步骤见 <span class="inline-link" onclick="switchTab('intro')" role="button">介绍</span> 中「三层数据流」与 readme。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ────── 日志 ────── -->
+  <section id="tab-logs" class="tab-content" role="tabpanel">
+    <div class="card">
+      <div class="section-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <span>📋 实时日志</span>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn btn-outline" onclick="clearLogs()" style="padding:5px 12px;font-size:11px">清空</button>
+          <button type="button" class="btn btn-outline" onclick="scrollToBottom()" style="padding:5px 12px;font-size:11px">到底部</button>
+        </div>
+      </div>
+      <div id="log-viewer" class="log-viewer">
+        <div class="log-line info">等待日志输出…</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ────── 配置 ────── -->
+  <section id="tab-config" class="tab-content" role="tabpanel">
+    <div class="grid-2">
+      <div class="card">
+        <div class="section-header" style="font-size:14px">⚙️ 模型配置</div>
+        <pre id="config-model" style="font-size:12px;color:var(--text2);white-space:pre-wrap;line-height:1.7">加载中…</pre>
+      </div>
+      <div class="card">
+        <div class="section-header" style="font-size:14px">⚙️ 训练配置</div>
+        <pre id="config-training" style="font-size:12px;color:var(--text2);white-space:pre-wrap;line-height:1.7">加载中…</pre>
+      </div>
+      <div class="card">
+        <div class="section-header" style="font-size:14px">⚙️ 数据配置</div>
+        <pre id="config-data" style="font-size:12px;color:var(--text2);white-space:pre-wrap;line-height:1.7">加载中…</pre>
+      </div>
+      <div class="card">
+        <div class="section-header" style="font-size:14px">⚙️ 系统信息</div>
+        <pre id="config-system" style="font-size:12px;color:var(--text2);white-space:pre-wrap;line-height:1.7">加载中…</pre>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# Training Configuration
+stage1:
+  epochs: 50
+  lr: 1e-4
+  weight_decay: 0.01
+  batch_size: 16
+  gradient_clip: 1.0
+
+stage2:
+  epochs: 30
+  lr: 5e-5
+  weight_decay: 0.01
+  batch_size: 8
+  gradient_clip: 1.0
+
+stage3:
+  epochs: 20
+  lr: 1e-5
+  weight_decay: 0.01
+  batch_size: 4
+  gradient_clip: 0.5
+
+joint_finetune:
+  epochs: 5
+  lr: 1e-6
+  batch_size: 4
+
+optimizer: adamw
+scheduler: cosine
+warmup_steps: 1000
+checkpoint_dir: ./checkpoints
+log_dir: ./logs
+wandb_project: molego

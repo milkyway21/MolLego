@@ -1,0 +1,37 @@
+"""
+MoLego 规划器子包 — 延迟导出，避免仅加载 fragment_database 时引入完整 Planner / torch 链。
+"""
+
+from __future__ import annotations
+from importlib import import_module
+from typing import Any
+
+__all__ = [
+    "LanguageGuidedFragmentGenerator",
+    "ChemicalActionSystem",
+    "FragmentVocabulary",
+    "InteractionPlanningController",
+    "MolecularPlanner",
+    "MolecularGraphEncoder",
+]
+
+_LAZY_IMPORTS: dict[str, tuple[str, str]] = {
+    "LanguageGuidedFragmentGenerator": (".fragment_generator", "LanguageGuidedFragmentGenerator"),
+    "ChemicalActionSystem": (".chemical_action", "ChemicalActionSystem"),
+    "FragmentVocabulary": (".fragment_vocab", "FragmentVocabulary"),
+    "InteractionPlanningController": (".planner_controller", "InteractionPlanningController"),
+    "MolecularPlanner": (".molecular_planner", "MolecularPlanner"),
+    "MolecularGraphEncoder": (".graph_encoder", "MolecularGraphEncoder"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_IMPORTS:
+        submod, attr = _LAZY_IMPORTS[name]
+        module = import_module(submod, package="molego.planner")
+        return getattr(module, attr)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
