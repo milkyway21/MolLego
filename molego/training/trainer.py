@@ -4,10 +4,12 @@
 """
 
 from __future__ import annotations
+from collections.abc import Mapping
 from typing import Optional
 from pathlib import Path
 import logging
 import copy
+import math
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -54,6 +56,345 @@ def _get_warmup_lr(
     return base_lr
 
 
+def _masked_mean(values: torch.Tensor, mask: Optional[torch.Tensor]) -> torch.Tensor:
+    """Average values over real atoms instead of padded positions."""
+
+    if mask is None:
+        return values.mean()
+    valid = mask.bool()
+    denominator = valid.sum().clamp_min(1).to(values.dtype)
+    return values.masked_select(valid).sum() / denominator
+
+
+def _weighted_masked_mean(
+    values: torch.Tensor,
+    mask: Optional[torch.Tensor],
+    weights: Optional[torch.Tensor],
+) -> torch.Tensor:
+    valid = torch.ones_like(values, dtype=torch.bool) if mask is None else mask.bool()
+    effective = valid.to(values.dtype)
+    if weights is not None:
+        effective = effective * weights.to(values.dtype)
+    return (values * effective).sum() / effective.sum().clamp_min(1.0)
+
+
+DEFAULT_STAGE1_LOSS_WEIGHTS: dict[str, float] = {
+    "hotspot": 1.0,
+    "intensity": 0.5,
+    "interaction": 1.0,
+    "query_occupancy": 1.0,
+    "query_anchor": 0.5,
+    "query_interaction": 1.0,
+    "query_family": 1.0,
+    "query_direction": 0.2,
+    "query_geometry": 0.2,
+    "query_xp_utility": 0.2,
+    "state_satisfaction": 1.0,
+    "state_interaction": 1.0,
+    "state_blocked": 0.5,
+    "state_score_delta": 0.2,
+}
+
+
+def _combined_mask(
+    reference: torch.Tensor,
+    *masks: Optional[torch.Tensor],
+) -> torch.Tensor:
+    result = torch.ones_like(reference, dtype=torch.bool)
+    for mask in masks:
+        if mask is not None:
+            result &= mask.bool()
+    return result
+
+
+def _gaussian_nll(
+    mean: torch.Tensor,
+    logvar: torch.Tensor,
+    target: torch.Tensor,
+) -> torch.Tensor:
+    bounded_logvar = logvar.clamp(-10.0, 10.0)
+    return 0.5 * (
+        torch.exp(-bounded_logvar) * (target.float() - mean).square()
+        + bounded_logvar
+    )
+
+
+def _state_supervision_mask(
+    batch: Mapping[str, object],
+    explicit_field: str,
+    device: str,
+    *,
+    enabled: bool,
+) -> Optional[torch.Tensor]:
+    """Mask fragment-state labels when ligand chemistry features are absent."""
+
+    if not enabled or "query_coords" not in batch:
+        return None
+    query_coords = batch["query_coords"]
+    if not isinstance(query_coords, torch.Tensor):
+        raise TypeError("query_coords must be a tensor")
+    availability = batch.get("ligand_feature_available")
+    if availability is None:
+        ligand_features = batch.get("ligand_features")
+        if not isinstance(ligand_features, torch.Tensor):
+            return None
+        availability_tensor = torch.ones(
+            ligand_features.shape[0], dtype=torch.bool, device=device
+        )
+    elif isinstance(availability, torch.Tensor):
+        availability_tensor = availability.to(device).bool()
+    else:
+        raise TypeError("ligand_feature_available must be a tensor")
+    result = availability_tensor[:, None].expand(-1, query_coords.shape[1])
+    explicit = batch.get(explicit_field)
+    if explicit is not None:
+        if not isinstance(explicit, torch.Tensor):
+            raise TypeError(f"{explicit_field} must be a tensor")
+        result = result & explicit.to(device).bool()
+    return result
+
+
+def compute_stage1_loss(
+    output: dict[str, torch.Tensor],
+    hotspot_target: torch.Tensor,
+    intensity_target: torch.Tensor,
+    interaction_target: Optional[torch.Tensor] = None,
+    mask: Optional[torch.Tensor] = None,
+    annotation_confidence: Optional[torch.Tensor] = None,
+    query_occupancy_target: Optional[torch.Tensor] = None,
+    query_interaction_target: Optional[torch.Tensor] = None,
+    query_family_target: Optional[torch.Tensor] = None,
+    query_family_mask: Optional[torch.Tensor] = None,
+    query_mask: Optional[torch.Tensor] = None,
+    query_direction_target: Optional[torch.Tensor] = None,
+    query_direction_mask: Optional[torch.Tensor] = None,
+    query_geometry_target: Optional[torch.Tensor] = None,
+    query_geometry_mask: Optional[torch.Tensor] = None,
+    query_xp_utility_target: Optional[torch.Tensor] = None,
+    query_xp_utility_mask: Optional[torch.Tensor] = None,
+    state_satisfaction_target: Optional[torch.Tensor] = None,
+    state_satisfaction_mask: Optional[torch.Tensor] = None,
+    state_interaction_target: Optional[torch.Tensor] = None,
+    state_interaction_mask: Optional[torch.Tensor] = None,
+    state_blocked_target: Optional[torch.Tensor] = None,
+    state_blocked_mask: Optional[torch.Tensor] = None,
+    state_score_delta_target: Optional[torch.Tensor] = None,
+    state_score_delta_mask: Optional[torch.Tensor] = None,
+    loss_weights: Optional[Mapping[str, float]] = None,
+) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+    """Compute mask-aware Stage 1 losses for the shared output contract."""
+
+    weights = dict(DEFAULT_STAGE1_LOSS_WEIGHTS)
+    if loss_weights is not None:
+        unknown = set(loss_weights) - set(weights)
+        if unknown:
+            raise ValueError(f"unknown Stage 1 loss weights: {sorted(unknown)}")
+        weights.update({name: float(value) for name, value in loss_weights.items()})
+    if any(not math.isfinite(value) or value < 0 for value in weights.values()):
+        raise ValueError("Stage 1 loss weights must be finite and non-negative")
+
+    hotspot_logits = output["hotspot_logits"]
+    valid_mask = (
+        torch.ones_like(hotspot_logits, dtype=torch.bool)
+        if mask is None
+        else mask.bool()
+    )
+    atom_weights = None
+    if annotation_confidence is not None:
+        atom_weights = torch.where(
+            hotspot_target > 0,
+            annotation_confidence.clamp_min(0.05),
+            torch.ones_like(annotation_confidence),
+        )
+    hotspot_loss = _weighted_masked_mean(
+        nn.functional.binary_cross_entropy_with_logits(
+            hotspot_logits,
+            hotspot_target.float(),
+            reduction="none",
+        ),
+        valid_mask,
+        atom_weights,
+    )
+    intensity_loss = _weighted_masked_mean(
+        nn.functional.mse_loss(
+            output["intensity"], intensity_target.float(), reduction="none"
+        ),
+        valid_mask,
+        atom_weights,
+    )
+    total = (
+        weights["hotspot"] * hotspot_loss
+        + weights["intensity"] * intensity_loss
+    )
+    components: dict[str, torch.Tensor] = {
+        "hotspot": hotspot_loss,
+        "intensity": intensity_loss,
+    }
+    if interaction_target is not None:
+        interaction_values = nn.functional.binary_cross_entropy_with_logits(
+                output["interaction_logits"],
+                interaction_target.float(),
+                reduction="none",
+        )
+        if atom_weights is not None:
+            interaction_values = interaction_values * atom_weights.unsqueeze(-1)
+        interaction_loss = _masked_mean(interaction_values.mean(dim=-1), valid_mask)
+        total = total + weights["interaction"] * interaction_loss
+        components["interaction"] = interaction_loss
+    if query_occupancy_target is not None:
+        occupancy_bce = nn.functional.binary_cross_entropy_with_logits(
+            output["query_occupancy_logits"],
+            query_occupancy_target.float(),
+            reduction="none",
+        )
+        probability = output["query_occupancy_logits"].sigmoid()
+        focal_factor = torch.where(
+            query_occupancy_target > 0.5,
+            (1.0 - probability).square(),
+            probability.square(),
+        )
+        query_occupancy_loss = _masked_mean(occupancy_bce * focal_factor, query_mask)
+        query_anchor_loss = _masked_mean(
+            nn.functional.binary_cross_entropy_with_logits(
+                output["query_anchor_logits"],
+                query_occupancy_target.float(),
+                reduction="none",
+            ),
+            query_mask,
+        )
+        total = (
+            total
+            + weights["query_occupancy"] * query_occupancy_loss
+            + weights["query_anchor"] * query_anchor_loss
+        )
+        components["query_occupancy"] = query_occupancy_loss
+        components["query_anchor"] = query_anchor_loss
+    if query_interaction_target is not None:
+        query_interaction_loss = _masked_mean(
+            nn.functional.binary_cross_entropy_with_logits(
+                output["query_interaction_logits"],
+                query_interaction_target.float(),
+                reduction="none",
+            ).mean(dim=-1),
+            query_mask,
+        )
+        total = total + weights["query_interaction"] * query_interaction_loss
+        components["query_interaction"] = query_interaction_loss
+    if query_family_target is not None:
+        query_family_loss = _masked_mean(
+            nn.functional.binary_cross_entropy_with_logits(
+                output["query_family_logits"],
+                query_family_target.float(),
+                reduction="none",
+            ).mean(dim=-1),
+            _combined_mask(
+                query_family_target[..., 0], query_mask, query_family_mask
+            ),
+        )
+        total = total + weights["query_family"] * query_family_loss
+        components["query_family"] = query_family_loss
+    if query_direction_target is not None:
+        target_norm = torch.linalg.vector_norm(query_direction_target, dim=-1)
+        direction_mask = _combined_mask(
+            target_norm, query_mask, query_direction_mask, target_norm > 1e-8
+        )
+        normalized_target = torch.nn.functional.normalize(
+            query_direction_target.float(), dim=-1, eps=1e-8
+        )
+        normalized_prediction = torch.nn.functional.normalize(
+            output["query_direction"].float(), dim=-1, eps=1e-8
+        )
+        direction_values = 1.0 - (
+            normalized_prediction * normalized_target
+        ).sum(dim=-1).clamp(-1.0, 1.0)
+        direction_loss = _masked_mean(direction_values, direction_mask)
+        total = total + weights["query_direction"] * direction_loss
+        components["query_direction"] = direction_loss
+    if query_geometry_target is not None:
+        geometry_values = nn.functional.smooth_l1_loss(
+            output["query_geometry"],
+            query_geometry_target.float(),
+            reduction="none",
+        )
+        geometry_mask = torch.ones_like(geometry_values, dtype=torch.bool)
+        if query_mask is not None:
+            geometry_mask &= query_mask.bool().unsqueeze(-1)
+        if query_geometry_mask is not None:
+            supplied_geometry_mask = query_geometry_mask.bool()
+            if supplied_geometry_mask.ndim == geometry_values.ndim - 1:
+                supplied_geometry_mask = supplied_geometry_mask.unsqueeze(-1)
+            geometry_mask &= supplied_geometry_mask
+        geometry_loss = _masked_mean(geometry_values, geometry_mask)
+        total = total + weights["query_geometry"] * geometry_loss
+        components["query_geometry"] = geometry_loss
+    if query_xp_utility_target is not None:
+        utility_mask = _combined_mask(
+            query_xp_utility_target, query_mask, query_xp_utility_mask
+        )
+        utility_loss = _masked_mean(
+            _gaussian_nll(
+                output["query_xp_utility_mean"],
+                output["query_xp_utility_logvar"],
+                query_xp_utility_target,
+            ),
+            utility_mask,
+        )
+        total = total + weights["query_xp_utility"] * utility_loss
+        components["query_xp_utility"] = utility_loss
+    if state_satisfaction_target is not None:
+        satisfaction_loss = _masked_mean(
+            nn.functional.binary_cross_entropy_with_logits(
+                output["state_satisfaction_logits"],
+                state_satisfaction_target.float(),
+                reduction="none",
+            ),
+            _combined_mask(
+                state_satisfaction_target, query_mask, state_satisfaction_mask
+            ),
+        )
+        total = total + weights["state_satisfaction"] * satisfaction_loss
+        components["state_satisfaction"] = satisfaction_loss
+    if state_interaction_target is not None:
+        state_interaction_loss = _masked_mean(
+            nn.functional.binary_cross_entropy_with_logits(
+                output["state_interaction_logits"],
+                state_interaction_target.float(),
+                reduction="none",
+            ).mean(dim=-1),
+            _combined_mask(
+                state_interaction_target[..., 0], query_mask, state_interaction_mask
+            ),
+        )
+        total = total + weights["state_interaction"] * state_interaction_loss
+        components["state_interaction"] = state_interaction_loss
+    if state_blocked_target is not None:
+        blocked_loss = _masked_mean(
+            nn.functional.binary_cross_entropy_with_logits(
+                output["state_blocked_logits"],
+                state_blocked_target.float(),
+                reduction="none",
+            ),
+            _combined_mask(state_blocked_target, query_mask, state_blocked_mask),
+        )
+        total = total + weights["state_blocked"] * blocked_loss
+        components["state_blocked"] = blocked_loss
+    if state_score_delta_target is not None:
+        score_mask = _combined_mask(
+            state_score_delta_target, query_mask, state_score_delta_mask
+        )
+        score_loss = _masked_mean(
+            _gaussian_nll(
+                output["state_score_delta_mean"],
+                output["state_score_delta_logvar"],
+                state_score_delta_target,
+            ),
+            score_mask,
+        )
+        total = total + weights["state_score_delta"] * score_loss
+        components["state_score_delta"] = score_loss
+    return total, components
+
+
 class MoLegoTrainer:
     """
     MoLego 分阶段训练管理器。
@@ -91,13 +432,18 @@ class MoLegoTrainer:
         use_amp: bool = False,
         warmup_ratio: float = 0.05,
         early_stopping_patience: int = 5,
+        weight_decay: float = 0.01,
+        amp_dtype: torch.dtype = torch.float16,
+        stage1_loss_weights: Optional[Mapping[str, float]] = None,
     ):
         self.world_model = world_model.to(device)
-        self.planner = planner.to(device)
-        self.refiner = refiner.to(device)
+        # Stage-wise training must not occupy accelerator memory with frozen,
+        # inactive stages. Move each later module only when its stage starts.
+        self.planner = planner
+        self.refiner = refiner
         self.constraint_engine = constraint_engine
-        self.scoring_system = scoring_system.to(device)
-        self.affinity_predictor = affinity_predictor.to(device)
+        self.scoring_system = scoring_system
+        self.affinity_predictor = affinity_predictor
         self.device = device
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -105,8 +451,27 @@ class MoLegoTrainer:
         self.wandb_project = wandb_project
         self.grad_clip_norm = grad_clip_norm
         self.use_amp = use_amp
+        if amp_dtype not in {torch.float16, torch.bfloat16}:
+            raise ValueError("amp_dtype must be torch.float16 or torch.bfloat16")
+        self.amp_dtype = amp_dtype
         self.warmup_ratio = warmup_ratio
         self.early_stopping_patience = early_stopping_patience
+        self.weight_decay = weight_decay
+        self.stage1_loss_weights = dict(DEFAULT_STAGE1_LOSS_WEIGHTS)
+        if stage1_loss_weights is not None:
+            unknown = set(stage1_loss_weights) - set(self.stage1_loss_weights)
+            if unknown:
+                raise ValueError(
+                    f"unknown Stage 1 loss weights: {sorted(unknown)}"
+                )
+            self.stage1_loss_weights.update(
+                {name: float(value) for name, value in stage1_loss_weights.items()}
+            )
+        if any(
+            not math.isfinite(value) or value < 0
+            for value in self.stage1_loss_weights.values()
+        ):
+            raise ValueError("Stage 1 loss weights must be finite and non-negative")
 
     def train_stage1(
         self,
@@ -129,11 +494,21 @@ class MoLegoTrainer:
         """
         optimizer = torch.optim.AdamW(
             list(self.world_model.parameters()),
-            lr=lr, weight_decay=0.01,
+            lr=lr, weight_decay=self.weight_decay,
         )
-        total_steps = epochs * len(dataloader)
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, total_steps)
-        scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+        total_steps = max(1, epochs * len(dataloader))
+        warmup_steps = max(1, int(total_steps * self.warmup_ratio))
+
+        def lr_multiplier(step: int) -> float:
+            if step < warmup_steps:
+                return float(step + 1) / warmup_steps
+            progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
+            return 0.5 * (1.0 + math.cos(math.pi * min(progress, 1.0)))
+
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_multiplier)
+        scaler = torch.amp.GradScaler(
+            "cuda", enabled=self.use_amp and self.amp_dtype == torch.float16
+        )
         early_stop = EarlyStopping(patience=self.early_stopping_patience)
         best_state = None
 
@@ -141,21 +516,37 @@ class MoLegoTrainer:
             wandb.init(project=self.wandb_project, name="stage1", reinit=True)
 
         losses = []
+        validation_losses: list[float] = []
+        self._stage1_supervision_capabilities = {
+            "interaction_family": False,
+            "interaction_direction": False,
+            "interaction_geometry": False,
+            "xp_local_utility": False,
+            "fragment_state": False,
+            "fragment_score_delta": False,
+        }
         global_step = 0
         for epoch in range(epochs):
             epoch_loss = 0.0
             loss_components = {
-                "hotspot": 0.0, "intensity": 0.0, "field": 0.0,
-                "itype": 0.0, "hbond": 0.0, "geometry": 0.0, "matching": 0.0,
+                "hotspot": 0.0, "intensity": 0.0, "interaction": 0.0, "field": 0.0,
+                "hbond": 0.0, "geometry": 0.0, "matching": 0.0,
             }
             self.world_model.train()
             for batch in dataloader:
                 optimizer.zero_grad()
-
-                # Warmup LR
-                warmup_lr = _get_warmup_lr(lr, global_step, total_steps, self.warmup_ratio)
-                for pg in optimizer.param_groups:
-                    pg["lr"] = warmup_lr
+                capability_fields = {
+                    "interaction_family": "query_family_mask",
+                    "interaction_direction": "query_direction_mask",
+                    "interaction_geometry": "query_geometry_mask",
+                    "xp_local_utility": "query_xp_utility_mask",
+                    "fragment_state": "ligand_feature_available",
+                    "fragment_score_delta": "state_score_delta_mask",
+                }
+                for capability, field_name in capability_fields.items():
+                    value = batch.get(field_name)
+                    if isinstance(value, torch.Tensor) and bool(value.any()):
+                        self._stage1_supervision_capabilities[capability] = True
 
                 atom_types = batch["atom_types"].to(self.device)
                 coords = batch["coords"].to(self.device)
@@ -164,25 +555,164 @@ class MoLegoTrainer:
                 if mask is not None:
                     mask = mask.to(self.device)
 
-                with torch.autocast("cuda", enabled=self.use_amp):
-                    output = self.world_model(atom_types, coords, features, mask)
+                with torch.autocast(
+                    "cuda", enabled=self.use_amp, dtype=self.amp_dtype
+                ):
+                    query_coords = batch.get("query_coords")
+                    query_features = batch.get("query_features")
+                    query_mask = batch.get("query_mask")
+                    ligand_coords = batch.get("ligand_coords")
+                    ligand_features = batch.get("ligand_features")
+                    ligand_mask = batch.get("ligand_mask")
+                    output = self.world_model(
+                        atom_types,
+                        coords,
+                        features,
+                        mask,
+                        query_coords=query_coords.to(self.device) if query_coords is not None else None,
+                        query_features=query_features.to(self.device) if query_features is not None else None,
+                        query_mask=query_mask.to(self.device) if query_mask is not None else None,
+                        ligand_coords=ligand_coords.to(self.device) if ligand_coords is not None else None,
+                        ligand_features=ligand_features.to(self.device) if ligand_features is not None else None,
+                        ligand_mask=ligand_mask.to(self.device) if ligand_mask is not None else None,
+                    )
 
                     # 1. 热点检测 CE
-                    hotspot_target = batch["hotspot_labels"].to(self.device)
-                    hotspot_loss = nn.functional.cross_entropy(
-                        output["hotspot_scores"].view(-1, 4),
-                        hotspot_target.view(-1),
+                    interaction_target = batch.get("interaction_type_labels")
+                    if interaction_target is None:
+                        interaction_target = batch.get("interaction_labels")
+                    if interaction_target is not None:
+                        interaction_target = interaction_target.to(self.device)
+                    query_interaction_target = (
+                        batch["query_interaction_labels"].to(self.device)
+                        if "query_interaction_labels" in batch
+                        else None
                     )
+                    has_state_output = "state_satisfaction_logits" in output
+                    loss, core_components = compute_stage1_loss(
+                        output,
+                        batch["hotspot_labels"].to(self.device),
+                        batch["intensity_labels"].to(self.device),
+                        interaction_target=interaction_target,
+                        mask=mask,
+                        annotation_confidence=(
+                            batch["annotation_confidence"].to(self.device)
+                            if "annotation_confidence" in batch
+                            else None
+                        ),
+                        query_occupancy_target=(
+                            batch["query_occupancy_labels"].to(self.device)
+                            if "query_occupancy_labels" in batch
+                            else None
+                        ),
+                        query_interaction_target=query_interaction_target,
+                        query_family_target=(
+                            batch["query_family_labels"].to(self.device)
+                            if "query_family_labels" in batch
+                            else None
+                        ),
+                        query_family_mask=(
+                            batch["query_family_mask"].to(self.device)
+                            if "query_family_mask" in batch
+                            else None
+                        ),
+                        query_mask=(
+                            batch["query_mask"].to(self.device)
+                            if "query_mask" in batch
+                            else None
+                        ),
+                        query_direction_target=(
+                            batch["query_direction_labels"].to(self.device)
+                            if "query_direction_labels" in batch
+                            else None
+                        ),
+                        query_direction_mask=(
+                            batch["query_direction_mask"].to(self.device)
+                            if "query_direction_mask" in batch
+                            else None
+                        ),
+                        query_geometry_target=(
+                            batch["query_geometry_labels"].to(self.device)
+                            if "query_geometry_labels" in batch
+                            else None
+                        ),
+                        query_geometry_mask=(
+                            batch["query_geometry_mask"].to(self.device)
+                            if "query_geometry_mask" in batch
+                            else None
+                        ),
+                        query_xp_utility_target=(
+                            batch["query_xp_utility_labels"].to(self.device)
+                            if "query_xp_utility_labels" in batch
+                            else None
+                        ),
+                        query_xp_utility_mask=(
+                            batch["query_xp_utility_mask"].to(self.device)
+                            if "query_xp_utility_mask" in batch
+                            else None
+                        ),
+                        state_satisfaction_target=(
+                            batch["state_satisfaction_labels"].to(self.device)
+                            if has_state_output and "state_satisfaction_labels" in batch
+                            else (
+                                (query_interaction_target.amax(dim=-1) > 0).float()
+                                if has_state_output and query_interaction_target is not None
+                                else None
+                            )
+                        ),
+                        state_satisfaction_mask=(
+                            _state_supervision_mask(
+                                batch,
+                                "state_satisfaction_mask",
+                                self.device,
+                                enabled=has_state_output,
+                            )
+                        ),
+                        state_interaction_target=(
+                            batch["state_interaction_labels"].to(self.device)
+                            if has_state_output and "state_interaction_labels" in batch
+                            else (query_interaction_target if has_state_output else None)
+                        ),
+                        state_interaction_mask=(
+                            _state_supervision_mask(
+                                batch,
+                                "state_interaction_mask",
+                                self.device,
+                                enabled=has_state_output,
+                            )
+                        ),
+                        state_blocked_target=(
+                            batch["state_blocked_labels"].to(self.device)
+                            if has_state_output and "state_blocked_labels" in batch
+                            else None
+                        ),
+                        state_blocked_mask=(
+                            _state_supervision_mask(
+                                batch,
+                                "state_blocked_mask",
+                                self.device,
+                                enabled=has_state_output,
+                            )
+                        ),
+                        state_score_delta_target=(
+                            batch["state_score_delta_labels"].to(self.device)
+                            if has_state_output and "state_score_delta_labels" in batch
+                            else None
+                        ),
+                        state_score_delta_mask=(
+                            _state_supervision_mask(
+                                batch,
+                                "state_score_delta_mask",
+                                self.device,
+                                enabled=has_state_output,
+                            )
+                        ),
+                        loss_weights=self.stage1_loss_weights,
+                    )
+                    for name, value in core_components.items():
+                        loss_components[name] = loss_components.get(name, 0.0) + value.item()
 
                     # 2. 强度 MSE
-                    intensity_target = batch["intensity_labels"].to(self.device)
-                    intensity_loss = nn.functional.mse_loss(
-                        output["intensity"], intensity_target,
-                    )
-
-                    loss = hotspot_loss + 0.5 * intensity_loss
-                    loss_components["hotspot"] += hotspot_loss.item()
-                    loss_components["intensity"] += intensity_loss.item()
 
                     # 3. 相互作用场特征 MSE
                     if "interaction_field_target" in batch:
@@ -194,15 +724,6 @@ class MoLegoTrainer:
                         loss_components["field"] += field_loss.item()
 
                     # 4. 相互作用类型 CE
-                    if "interaction_type_labels" in batch:
-                        itype_target = batch["interaction_type_labels"].to(self.device)
-                        itype_loss = nn.functional.cross_entropy(
-                            output["interaction_types"].view(-1, output["interaction_types"].shape[-1]),
-                            itype_target.view(-1),
-                        )
-                        loss = loss + 0.3 * itype_loss
-                        loss_components["itype"] += itype_loss.item()
-
                     # 5. H-bond 供体/受体 CE
                     if "hbond_labels" in batch:
                         hbond_target = batch["hbond_labels"].to(self.device)
@@ -216,7 +737,7 @@ class MoLegoTrainer:
                     # 6. 几何可行性 BCE
                     if "geometry_feasibility" in batch:
                         geom_target = batch["geometry_feasibility"].float().to(self.device)
-                        geom_pred = output["hotspot_scores"].mean(dim=-1).sigmoid()
+                        geom_pred = output["hotspot_logits"].mean(dim=-1).sigmoid()
                         if geom_pred.shape == geom_target.shape:
                             geom_loss = nn.functional.binary_cross_entropy(geom_pred, geom_target)
                             loss = loss + 0.1 * geom_loss
@@ -236,8 +757,7 @@ class MoLegoTrainer:
                 torch.nn.utils.clip_grad_norm_(self.world_model.parameters(), self.grad_clip_norm)
                 scaler.step(optimizer)
                 scaler.update()
-                if global_step >= int(total_steps * self.warmup_ratio):
-                    scheduler.step()
+                scheduler.step()
                 global_step += 1
                 epoch_loss += loss.item()
 
@@ -251,14 +771,22 @@ class MoLegoTrainer:
             val_loss = None
             if val_dataloader is not None:
                 val_loss = self._eval_stage1(val_dataloader)
+                validation_losses.append(val_loss)
                 print(f"  val_loss={val_loss:.4f}")
-                if early_stop.step(val_loss):
+                previous_best = early_stop.best_loss
+                should_stop = early_stop.step(val_loss)
+                improved = previous_best is None or val_loss < previous_best - early_stop.min_delta
+                if improved:
+                    best_state = copy.deepcopy(self.world_model.state_dict())
+                    self._save_stage1_checkpoint(
+                        "best", epoch, optimizer, {"val_loss": val_loss}
+                    )
+                if should_stop:
                     print(f"Early stopping at epoch {epoch+1}")
                     if best_state is not None:
                         self.world_model.load_state_dict(best_state)
                     break
-
-            if val_loss is None or (epoch == 0 or val_loss < early_stop.best_loss):
+            elif best_state is None or avg_loss <= min(losses):
                 best_state = copy.deepcopy(self.world_model.state_dict())
 
             if self.use_wandb:
@@ -271,10 +799,16 @@ class MoLegoTrainer:
                     log_dict["stage1/val_loss"] = val_loss
                 wandb.log(log_dict, step=epoch)
 
-        self._save_checkpoint("stage1", epoch)
+        self._save_stage1_checkpoint(
+            "last", epoch, optimizer, {"train_loss": losses[-1]}
+        )
+        if val_dataloader is None:
+            self._save_stage1_checkpoint(
+                "best", epoch, optimizer, {"train_loss": min(losses)}
+            )
         if self.use_wandb:
             wandb.finish()
-        return {"losses": losses}
+        return {"losses": losses, "validation_losses": validation_losses}
 
     @torch.no_grad()
     def _eval_stage1(self, dataloader: DataLoader) -> float:
@@ -289,13 +823,153 @@ class MoLegoTrainer:
             if mask is not None:
                 mask = mask.to(self.device)
 
-            output = self.world_model(atom_types, coords, features, mask)
+            with torch.autocast(
+                "cuda", enabled=self.use_amp, dtype=self.amp_dtype
+            ):
+                output = self.world_model(
+                    atom_types,
+                    coords,
+                    features,
+                    mask,
+                    query_coords=(batch["query_coords"].to(self.device) if "query_coords" in batch else None),
+                    query_features=(batch["query_features"].to(self.device) if "query_features" in batch else None),
+                    query_mask=(batch["query_mask"].to(self.device) if "query_mask" in batch else None),
+                    ligand_coords=(batch["ligand_coords"].to(self.device) if "ligand_coords" in batch else None),
+                    ligand_features=(batch["ligand_features"].to(self.device) if "ligand_features" in batch else None),
+                    ligand_mask=(batch["ligand_mask"].to(self.device) if "ligand_mask" in batch else None),
+                )
 
-            hotspot_target = batch["hotspot_labels"].to(self.device)
-            loss = nn.functional.cross_entropy(
-                output["hotspot_scores"].view(-1, 4),
-                hotspot_target.view(-1),
-            )
+                interaction_target = batch.get("interaction_type_labels")
+                if interaction_target is None:
+                    interaction_target = batch.get("interaction_labels")
+                if interaction_target is not None:
+                    interaction_target = interaction_target.to(self.device)
+                query_interaction_target = (
+                    batch["query_interaction_labels"].to(self.device)
+                    if "query_interaction_labels" in batch
+                    else None
+                )
+                has_state_output = "state_satisfaction_logits" in output
+                loss, _ = compute_stage1_loss(
+                    output,
+                    batch["hotspot_labels"].to(self.device),
+                    batch["intensity_labels"].to(self.device),
+                    interaction_target=interaction_target,
+                    mask=mask,
+                    annotation_confidence=(
+                        batch["annotation_confidence"].to(self.device)
+                        if "annotation_confidence" in batch
+                        else None
+                    ),
+                    query_occupancy_target=(
+                        batch["query_occupancy_labels"].to(self.device)
+                        if "query_occupancy_labels" in batch
+                        else None
+                    ),
+                    query_interaction_target=query_interaction_target,
+                    query_family_target=(
+                        batch["query_family_labels"].to(self.device)
+                        if "query_family_labels" in batch
+                        else None
+                    ),
+                    query_family_mask=(
+                        batch["query_family_mask"].to(self.device)
+                        if "query_family_mask" in batch
+                        else None
+                    ),
+                    query_mask=(
+                        batch["query_mask"].to(self.device)
+                        if "query_mask" in batch
+                        else None
+                    ),
+                    query_direction_target=(
+                        batch["query_direction_labels"].to(self.device)
+                        if "query_direction_labels" in batch
+                        else None
+                    ),
+                    query_direction_mask=(
+                        batch["query_direction_mask"].to(self.device)
+                        if "query_direction_mask" in batch
+                        else None
+                    ),
+                    query_geometry_target=(
+                        batch["query_geometry_labels"].to(self.device)
+                        if "query_geometry_labels" in batch
+                        else None
+                    ),
+                    query_geometry_mask=(
+                        batch["query_geometry_mask"].to(self.device)
+                        if "query_geometry_mask" in batch
+                        else None
+                    ),
+                    query_xp_utility_target=(
+                        batch["query_xp_utility_labels"].to(self.device)
+                        if "query_xp_utility_labels" in batch
+                        else None
+                    ),
+                    query_xp_utility_mask=(
+                        batch["query_xp_utility_mask"].to(self.device)
+                        if "query_xp_utility_mask" in batch
+                        else None
+                    ),
+                    state_satisfaction_target=(
+                        batch["state_satisfaction_labels"].to(self.device)
+                        if has_state_output and "state_satisfaction_labels" in batch
+                        else (
+                            (query_interaction_target.amax(dim=-1) > 0).float()
+                            if has_state_output and query_interaction_target is not None
+                            else None
+                        )
+                    ),
+                    state_satisfaction_mask=(
+                        _state_supervision_mask(
+                            batch,
+                            "state_satisfaction_mask",
+                            self.device,
+                            enabled=has_state_output,
+                        )
+                    ),
+                    state_interaction_target=(
+                        batch["state_interaction_labels"].to(self.device)
+                        if has_state_output and "state_interaction_labels" in batch
+                        else (query_interaction_target if has_state_output else None)
+                    ),
+                    state_interaction_mask=(
+                        _state_supervision_mask(
+                            batch,
+                            "state_interaction_mask",
+                            self.device,
+                            enabled=has_state_output,
+                        )
+                    ),
+                    state_blocked_target=(
+                        batch["state_blocked_labels"].to(self.device)
+                        if has_state_output and "state_blocked_labels" in batch
+                        else None
+                    ),
+                    state_blocked_mask=(
+                        _state_supervision_mask(
+                            batch,
+                            "state_blocked_mask",
+                            self.device,
+                            enabled=has_state_output,
+                        )
+                    ),
+                    state_score_delta_target=(
+                        batch["state_score_delta_labels"].to(self.device)
+                        if has_state_output and "state_score_delta_labels" in batch
+                        else None
+                    ),
+                    state_score_delta_mask=(
+                        _state_supervision_mask(
+                            batch,
+                            "state_score_delta_mask",
+                            self.device,
+                            enabled=has_state_output,
+                        )
+                    ),
+                    loss_weights=self.stage1_loss_weights,
+                )
             total_loss += loss.item()
 
         self.world_model.train()
@@ -323,6 +997,8 @@ class MoLegoTrainer:
         - bond_type CE: 键型分类
         - KL divergence: VAE 正则化
         """
+        self.planner = self.planner.to(self.device)
+
         # 冻结世界模型
         for p in self.world_model.parameters():
             p.requires_grad = False
@@ -336,7 +1012,9 @@ class MoLegoTrainer:
         )
         total_steps = epochs * len(dataloader)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, total_steps)
-        scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+        scaler = torch.amp.GradScaler(
+            "cuda", enabled=self.use_amp and self.amp_dtype == torch.float16
+        )
 
         if self.use_wandb:
             wandb.init(project=self.wandb_project, name="stage2", reinit=True)
@@ -373,7 +1051,9 @@ class MoLegoTrainer:
                 action_target = batch["action_labels"].to(self.device)
                 fragment_target = batch["fragment_labels"].to(self.device)
 
-                with torch.autocast("cuda", enabled=self.use_amp):
+                with torch.autocast(
+                    "cuda", enabled=self.use_amp, dtype=self.amp_dtype
+                ):
                     out = self.planner(
                         memory, seq_tokens,
                         batch["hotspot_type"].to(self.device),
@@ -498,6 +1178,8 @@ class MoLegoTrainer:
         - torsion_correction MSE: 扭转角修正回归
         - coord_reconstruction MSE: 坐标重建回归
         """
+        self.refiner = self.refiner.to(self.device)
+
         for p in self.world_model.parameters():
             p.requires_grad = False
         for p in self.planner.parameters():
@@ -507,7 +1189,9 @@ class MoLegoTrainer:
             list(self.refiner.parameters()),
             lr=lr, weight_decay=0.01,
         )
-        scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
+        scaler = torch.amp.GradScaler(
+            "cuda", enabled=self.use_amp and self.amp_dtype == torch.float16
+        )
 
         if self.use_wandb:
             wandb.init(project=self.wandb_project, name="stage3", reinit=True)
@@ -523,7 +1207,9 @@ class MoLegoTrainer:
                 features = batch["atom_features"].to(self.device)
                 coords = batch["coords"].to(self.device)
 
-                with torch.autocast("cuda", enabled=self.use_amp):
+                with torch.autocast(
+                    "cuda", enabled=self.use_amp, dtype=self.amp_dtype
+                ):
                     out = self.refiner(features, coords, use_full_diffusion=True)
                     loss = out["noise_loss"]
                     loss_components["noise"] += out["noise_loss"].item()
@@ -580,6 +1266,9 @@ class MoLegoTrainer:
         联合微调阶段。
         解冻所有模块，以非常小的学习率联合优化所有阶段的损失。
         """
+        self.planner = self.planner.to(self.device)
+        self.refiner = self.refiner.to(self.device)
+
         # 解冻所有模块
         for p in self.world_model.parameters():
             p.requires_grad = True
@@ -609,19 +1298,25 @@ class MoLegoTrainer:
                 features = batch["features"].to(self.device)
 
                 # Stage 1 losses (reduced weight)
-                wm_out = self.world_model(atom_types, coords, features)
+                mask = batch.get("mask")
+                if mask is not None:
+                    mask = mask.to(self.device)
+                wm_out = self.world_model(atom_types, coords, features, mask)
                 s1_loss = torch.tensor(0.0, device=self.device)
                 if "hotspot_labels" in batch:
-                    hotspot_target = batch["hotspot_labels"].to(self.device)
-                    s1_loss = s1_loss + 0.1 * nn.functional.cross_entropy(
-                        wm_out["hotspot_scores"].view(-1, 4),
-                        hotspot_target.view(-1),
+                    interaction_target = batch.get("interaction_type_labels")
+                    if interaction_target is None:
+                        interaction_target = batch.get("interaction_labels")
+                    if interaction_target is not None:
+                        interaction_target = interaction_target.to(self.device)
+                    core_loss, _ = compute_stage1_loss(
+                        wm_out,
+                        batch["hotspot_labels"].to(self.device),
+                        batch["intensity_labels"].to(self.device),
+                        interaction_target=interaction_target,
+                        mask=mask,
                     )
-                if "intensity_labels" in batch:
-                    intensity_target = batch["intensity_labels"].to(self.device)
-                    s1_loss = s1_loss + 0.05 * nn.functional.mse_loss(
-                        wm_out["intensity"], intensity_target,
-                    )
+                    s1_loss = s1_loss + 0.1 * core_loss
 
                 # Stage 2 losses (reduced weight)
                 s2_loss = torch.tensor(0.0, device=self.device)
@@ -681,4 +1376,31 @@ class MoLegoTrainer:
             "planner": self.planner.state_dict(),
             "refiner": self.refiner.state_dict(),
         }, path)
+        print(f"Checkpoint saved: {path}")
+
+    def _save_stage1_checkpoint(
+        self,
+        name: str,
+        epoch: int,
+        optimizer: torch.optim.Optimizer,
+        metrics: dict[str, float],
+    ) -> None:
+        """Save only trained Stage 1 state plus its reproducibility contract."""
+
+        from ..data.pocket_geometry import CAVITY_SCHEMA_VERSION
+
+        path = self.output_dir / f"stage1_{name}.pt"
+        torch.save(
+            {
+                "world_model": self.world_model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "epoch": epoch,
+                "metrics": metrics,
+                "schema_version": CAVITY_SCHEMA_VERSION,
+                "supervision_capabilities": dict(
+                    getattr(self, "_stage1_supervision_capabilities", {})
+                ),
+            },
+            path,
+        )
         print(f"Checkpoint saved: {path}")

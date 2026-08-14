@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""MoLego CLI 入口。"""
+"""MoLego CLI entry point."""
 
 import argparse
+from collections.abc import Mapping
+from datetime import datetime
+import json
 import sys
 import logging
+import time
 from pathlib import Path
 
 import torch
+from rdkit import Chem
 
 from molego import (
     InteractionWorldModel,
@@ -20,14 +25,44 @@ from molego import (
     TreeSearchEngine,
     MoLegoTrainer,
     InferencePipeline,
+    AutoregressiveDesignPipeline,
 )
 from molego.utils.logging_utils import get_logger, log_model_summary
+from molego.utils.paths import (
+    default_data_dir,
+    resolve_checkpoint_dir,
+    resolve_run_dir,
+)
 
 logger = get_logger("molego_cli")
 
 
 def load_config(config_path: str = None) -> dict:
-    """加载配置。优先使用 Hydra YAML，降级为默认配置。"""
+    """Load config from YAML file, falling back to defaults."""
+    requested_path = Path(config_path) if config_path else Path("configs/config.yaml")
+    if requested_path.exists() and requested_path.name == "config.yaml":
+        try:
+            from hydra import compose, initialize_config_dir
+            from omegaconf import OmegaConf
+
+            with initialize_config_dir(
+                version_base=None,
+                config_dir=str(requested_path.resolve().parent),
+            ):
+                composed = compose(config_name=requested_path.stem)
+            resolved = OmegaConf.to_container(composed, resolve=True)
+            model_group = resolved.pop("model", {})
+            if isinstance(model_group, dict):
+                resolved.update(model_group)
+            logger.info(f"Composed Hydra config from {requested_path}")
+            from molego.planner.factory import normalize_stage2_configuration
+
+            return normalize_stage2_configuration(resolved)
+        except Exception as error:
+            logger.warning(
+                f"Failed to compose Hydra config from {requested_path}: {error}; "
+                "falling back to legacy defaults"
+            )
     default_config = {
         "world_model": {
             "num_atom_types": 100,
@@ -71,13 +106,49 @@ def load_config(config_path: str = None) -> dict:
             "stage3_epochs": 20,
             "joint_epochs": 5,
             "lr": 1e-4,
-            "batch_size": 32,
+            "batch_size": 4,
         },
         "data": {
             "pdbbind_dir": None,
             "crossdocked_dir": None,
+            "processed_stage1_dir": "data/processed/PD9E98~1",
             "pocket_cutoff": 10.0,
-            "max_atoms": 512,
+            "pocket_selection": "pocket2mol_residue10",
+            "max_atoms": None,
+            "max_pocket_atoms": 2048,
+            "query_radius": 6.0,
+            "max_query_points": 2048,
+            "max_batch_samples": 4,
+            "max_batch_atoms": 2048,
+            "max_batch_queries": 8192,
+        },
+        "design": {
+            "max_steps": 20,
+            "max_active_branches": 8,
+            "max_total_proposals": 200,
+            "proposals_per_branch": 3,
+            "transcript_filename": "generation_trace.jsonl",
+            "stage4": {
+                "enabled": True,
+                "targetdiff_enabled": False,
+                "force_field": "MMFF94s",
+                "reference_conformers": 50,
+            },
+        },
+        "planner_backend": {
+            "name": "local_ar",
+            "max_keep": 2,
+            "temperature": 1.0,
+            "top_p": 0.9,
+        },
+        "stage2_model": {"name": "legacy_ar"},
+        "evaluation": {
+            "tools": {
+                "rdkit_structure": {"enabled": True, "required": True},
+                "rdkit_properties": {"enabled": True, "required": True},
+                "geometry_constraints": {"enabled": True, "required": True},
+            },
+            "tier_budgets": {},
         },
     }
 
@@ -86,7 +157,7 @@ def load_config(config_path: str = None) -> dict:
             import yaml
             with open(config_path) as f:
                 user_config = yaml.safe_load(f)
-            # 递归合并
+            # Recursive merge
             def merge(base, override):
                 for k, v in override.items():
                     if isinstance(v, dict) and isinstance(base.get(k), dict):
@@ -98,14 +169,116 @@ def load_config(config_path: str = None) -> dict:
         except Exception as e:
             logger.warning(f"Failed to load config from {config_path}: {e}, using defaults")
 
-    return default_config
+    from molego.planner.factory import normalize_stage2_configuration
+
+    return normalize_stage2_configuration(default_config)
+
+
+def _resolve_stage1_processed_root(
+    requested_data_dir: str | Path, data_config: dict
+) -> Path:
+    """Prefer an explicit processed root, then the configured Stage 1 root.
+
+    The general ``train --data-dir`` default is the raw PDBbind directory for
+    legacy Stage 2/3 commands.  Stage 1, however, must consume the versioned
+    processed manifest.  This resolver lets ``train --stage 1`` use the
+    configured processed dataset while still honoring an explicit processed
+    path supplied by the caller.
+    """
+
+    requested = Path(requested_data_dir)
+    if (requested / "manifest.jsonl").is_file():
+        return requested
+
+    # Only replace the legacy raw-data default.  A different explicit path may
+    # be a typo or an incomplete preprocessing run and must fail visibly.
+    is_legacy_raw_default = (
+        requested.name.casefold() == "pdbbind"
+        and requested.parent.name.casefold() == "raw"
+    )
+    if not is_legacy_raw_default:
+        return requested
+
+    configured = data_config.get("processed_stage1_dir")
+    if configured:
+        configured_path = Path(configured)
+        if (configured_path / "manifest.jsonl").is_file():
+            return configured_path
+    return requested
+
+
+def _stage_training_config(training_config: dict, stage: int) -> dict:
+    """Resolve nested stage YAML while keeping the legacy flat keys working."""
+
+    fallback = {
+        1: {"epochs": 50, "lr": 1e-4, "batch_size": 4},
+        2: {"epochs": 30, "lr": 5e-5, "batch_size": 2},
+        3: {"epochs": 20, "lr": 1e-5, "batch_size": 1},
+    }[stage].copy()
+    fallback.update(
+        {
+            "epochs": training_config.get(f"stage{stage}_epochs", fallback["epochs"]),
+            "lr": training_config.get("lr", fallback["lr"]),
+            "batch_size": training_config.get("batch_size", fallback["batch_size"]),
+        }
+    )
+    nested = training_config.get(f"stage{stage}", {})
+    if isinstance(nested, dict):
+        fallback.update(nested)
+    return fallback
+
+
+def _amp_dtype_from_precision(precision: object) -> torch.dtype:
+    """Map the configured mixed-precision mode to the actual autocast dtype."""
+
+    normalized = str(precision).strip().casefold()
+    return torch.bfloat16 if normalized.startswith("bf16") else torch.float16
+
+
+def _build_evaluation_tools(
+    tool_config: dict,
+    constraint_engine,
+) -> list:
+    """Build deterministic evaluation tools from enabled/required settings."""
+    from molego.design.evaluation import (
+        GeometryConstraintTool,
+        RDKitPropertiesTool,
+        RDKitStructureTool,
+    )
+
+    tools = []
+    structure_config = tool_config.get("rdkit_structure", {})
+    if structure_config.get("enabled", True):
+        tools.append(
+            RDKitStructureTool(required=structure_config.get("required", True))
+        )
+    properties_config = tool_config.get("rdkit_properties", {})
+    if properties_config.get("enabled", True):
+        tools.append(
+            RDKitPropertiesTool(required=properties_config.get("required", True))
+        )
+    geometry_config = tool_config.get("geometry_constraints", {})
+    if geometry_config.get("enabled", True):
+        tools.append(
+            GeometryConstraintTool(
+                constraint_engine,
+                required=geometry_config.get("required", True),
+            )
+        )
+    return tools
 
 
 def build_models(config: dict, device: str = "cuda"):
-    """构建所有模型组件。"""
+    """Build all model components."""
     logger.info("Building models...")
     world_model = InteractionWorldModel(**config.get("world_model", {}))
-    planner = MolecularPlanner(**config.get("planner", {}))
+    from molego.planner.factory import build_stage2_model
+
+    stage2_bundle = build_stage2_model(
+        config.get("stage2_model"),
+        legacy_model_config=config.get("planner", {}),
+    )
+    planner = stage2_bundle.model
     refiner = DiffusionGeometricRefiner(**config.get("refiner", {}))
     constraint = GeometryEnergyConstraintEngine()
     validator = MolecularValidationSystem()
@@ -114,7 +287,7 @@ def build_models(config: dict, device: str = "cuda"):
     search = TreeSearchEngine(**config.get("search", {}))
     vinadock = VinaDockEngine()
 
-    # 打印模型摘要
+    # Print model summaries
     log_model_summary(world_model, logger)
     log_model_summary(planner, logger)
     log_model_summary(refiner, logger)
@@ -129,11 +302,200 @@ def build_models(config: dict, device: str = "cuda"):
         "affinity": affinity,
         "search": search,
         "vinadock": vinadock,
+        "stage2_architecture": stage2_bundle.architecture,
+        "stage2_vocabulary": stage2_bundle.vocabulary,
+        "stage2_backbone_report": stage2_bundle.backbone_report,
     }
 
 
+def preprocess_stage1(args) -> None:
+    """Materialize the ligand-defined Stage 1 training dataset."""
+
+    from molego.data.pdbbind_dataset import PDBbindDataset
+    from molego.data.stage1_preprocess import Stage1Preprocessor
+
+    started_at = datetime.now().isoformat(timespec="seconds")
+    start = time.perf_counter()
+    exp_id = getattr(args, "exp_id", None)
+    try:
+        config = load_config(args.config)
+        data_config = config.get("data", {})
+        dataset = PDBbindDataset(
+            data_dir=args.data_dir,
+            cutoff=float(data_config.get("pocket_cutoff", 10.0)),
+            max_atoms=data_config.get("max_pocket_atoms"),
+            max_samples=data_config.get("max_samples"),
+            grid_spacing=float(data_config.get("grid_spacing", 1.0)),
+            grid_padding=float(data_config.get("query_radius", 6.0)),
+            max_query_points=int(data_config.get("max_query_points", 2048)),
+        )
+        summary = Stage1Preprocessor(
+            dataset,
+            args.output_dir,
+            shard_size=int(data_config.get("preprocess_shard_size", 128)),
+        ).run(resume=bool(getattr(args, "resume", False)))
+        output_dir = Path(args.output_dir)
+        evidence = {
+            "started_at": started_at,
+            "finished_at": datetime.now().isoformat(timespec="seconds"),
+            "exp_id": exp_id,
+            "completed": True,
+            "elapsed_sec": time.perf_counter() - start,
+            "output_dir": str(output_dir.resolve()),
+            "processed_bytes": sum(
+                path.stat().st_size for path in output_dir.rglob("*") if path.is_file()
+            ),
+            "summary": summary,
+        }
+        logger.info(f"Stage 1 preprocessing complete: {summary}")
+    except Exception as error:
+        evidence = {
+            "started_at": started_at,
+            "finished_at": datetime.now().isoformat(timespec="seconds"),
+            "exp_id": exp_id,
+            "completed": False,
+            "elapsed_sec": time.perf_counter() - start,
+            "output_dir": str(Path(args.output_dir).resolve()),
+            "error_type": type(error).__name__,
+            "error": str(error),
+        }
+        if exp_id:
+            run_dir = resolve_run_dir(exp_id, create=True)
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "preprocess_stage1.json").write_text(
+                json.dumps(evidence, indent=2), encoding="utf-8"
+            )
+        raise
+    if exp_id:
+        run_dir = resolve_run_dir(exp_id, create=True)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "preprocess_stage1.json").write_text(
+            json.dumps(evidence, indent=2), encoding="utf-8"
+        )
+
+
+def analyze_stage1(args) -> None:
+    """Analyze one positioned reference complex with a trained Stage 1 model."""
+
+    from molego.data.interaction_annotations import parse_ligand_file
+    from molego.data.pdbbind_dataset import build_stage1_sample
+    from molego.data.pocket_geometry import CAVITY_SCHEMA_VERSION
+    from molego.world_model.pocket_context import build_pocket_context
+
+    config = load_config(args.config)
+    data_config = config.get("data", {})
+    device = args.device if args.device != "cuda" or torch.cuda.is_available() else "cpu"
+    model = InteractionWorldModel(**config.get("world_model", {})).to(device)
+    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    if checkpoint.get("schema_version") != CAVITY_SCHEMA_VERSION:
+        raise ValueError(
+            f"Checkpoint schema {checkpoint.get('schema_version')!r} is incompatible "
+            f"with {CAVITY_SCHEMA_VERSION!r}"
+        )
+    model.load_state_dict(checkpoint["world_model"], strict=True)
+    model.stage1_supervision_capabilities = dict(
+        checkpoint.get("supervision_capabilities", {})
+    )
+    model.eval()
+    sample = build_stage1_sample(
+        args.protein_pdb,
+        args.reference_ligand,
+        sample_id=args.pocket_id or Path(args.protein_pdb).stem,
+        cutoff=float(data_config.get("pocket_cutoff", 10.0)),
+        max_atoms=data_config.get("max_pocket_atoms"),
+        grid_spacing=float(data_config.get("grid_spacing", 1.0)),
+        grid_padding=float(data_config.get("query_radius", 6.0)),
+        max_query_points=int(data_config.get("max_query_points", 2048)),
+    )
+    attachment_point = None
+    growth_vector = None
+    ligand_coords = None
+    ligand_features = None
+    if args.current_fragment:
+        from molego.data.pocket_geometry import build_ligand_role_features
+
+        fragment_atoms = parse_ligand_file(args.current_fragment)
+        if args.attachment_atom is None or args.growth_vector is None:
+            raise ValueError(
+                "--current-fragment requires --attachment-atom and --growth-vector"
+            )
+        if not 0 <= args.attachment_atom < len(fragment_atoms):
+            raise IndexError("attachment atom is outside the fragment heavy-atom list")
+        attachment_point = torch.tensor(
+            fragment_atoms[args.attachment_atom].coordinate, dtype=torch.float32
+        )
+        growth_vector = torch.tensor(args.growth_vector, dtype=torch.float32)
+        ligand_coords = torch.tensor(
+            [atom.coordinate for atom in fragment_atoms], dtype=torch.float32
+        ).unsqueeze(0).to(device)
+        ligand_features = build_ligand_role_features(fragment_atoms).unsqueeze(0).to(
+            device
+        )
+    with torch.no_grad():
+        output = model(
+            sample["atom_types"].unsqueeze(0).to(device),
+            sample["coords"].unsqueeze(0).to(device),
+            sample["features"].unsqueeze(0).to(device),
+            query_coords=sample["query_coords"].unsqueeze(0).to(device),
+            query_features=sample["query_features"].unsqueeze(0).to(device),
+            ligand_coords=ligand_coords,
+            ligand_features=ligand_features,
+        )
+    capabilities = checkpoint.get("supervision_capabilities", {})
+    allowed_outputs = {
+        "query_anchor_logits",
+        "query_occupancy_logits",
+        "query_interaction_logits",
+        "query_direction",
+        "query_geometry",
+    }
+    if capabilities.get("interaction_family", False):
+        allowed_outputs.add("query_family_logits")
+    if capabilities.get("xp_local_utility", False):
+        allowed_outputs.update(
+            {"query_xp_utility_mean", "query_xp_utility_logvar"}
+        )
+    if capabilities.get("fragment_state", False):
+        allowed_outputs.update(
+            {"state_satisfaction_logits", "state_blocked_logits"}
+        )
+    single_output = {
+        key: value[0].cpu()
+        for key, value in output.items()
+        if key in allowed_outputs
+    }
+    context = build_pocket_context(
+        single_output,
+        query_coords=sample["query_coords"],
+        query_free_radius=sample["query_features"].squeeze(-1),
+        query_boundary_mask=sample["query_boundary_mask"],
+        native_occupancy=sample["query_occupancy_labels"],
+        protein_coords=sample["coords"],
+        residue_indices=sample["residue_indices"],
+        residue_metadata=sample["residue_metadata"],
+        attachment_point=attachment_point,
+        growth_vector=growth_vector,
+        top_n=int(config.get("world_model", {}).get("top_n_hotspots", 10)),
+        path_neighbor_radius=float(data_config.get("grid_spacing", 1.0)) * 1.1,
+    )
+    output_dir = Path(args.output_dir) if args.output_dir else (
+        resolve_run_dir(args.exp_id, create=True) / "stage1_analysis"
+        if args.exp_id
+        else Path("results/local_dev/stage1_analysis")
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "pocket_context.json").write_text(
+        json.dumps(context.to_dict(), indent=2), encoding="utf-8"
+    )
+    (output_dir / "pocket_report.txt").write_text(
+        context.to_english_report(), encoding="utf-8"
+    )
+    logger.info(f"Pocket context: {output_dir / 'pocket_context.json'}")
+    logger.info(f"English report: {output_dir / 'pocket_report.txt'}")
+
+
 def train(args):
-    """训练模式。"""
+    """Training mode."""
     logger.info("=== MoLego Training ===")
     config = load_config(args.config)
 
@@ -142,7 +504,7 @@ def train(args):
         logger.warning("CUDA not available, falling back to CPU")
         device = "cpu"
 
-    # 动态获取词汇库大小，覆盖配置中的硬编码值
+    # Dynamically get vocabulary size, overriding config hardcoded value
     from molego.planner.fragment_vocab import FragmentVocabulary
     from molego.planner.fragment_database import build_comprehensive_vocab
     vocab = FragmentVocabulary()
@@ -153,62 +515,289 @@ def train(args):
 
     models = build_models(config, device)
 
+    ckpt_dir = args.checkpoint_dir
+    if not ckpt_dir:
+        ckpt_dir = str(resolve_checkpoint_dir(getattr(args, "exp_id", None)))
+
     trainer = MoLegoTrainer(
-        output_dir=args.checkpoint_dir,
+        world_model=models["world_model"],
+        planner=models["planner"],
+        refiner=models["refiner"],
+        constraint_engine=models["constraint_engine"],
+        scoring_system=models["scoring"],
+        affinity_predictor=models["affinity"],
+        output_dir=ckpt_dir,
         device=device,
         use_wandb=args.wandb,
-        **{k: v for k, v in models.items() if k not in ("vinadock",)},
+        use_amp=bool(config.get("mixed_precision", False) and device == "cuda"),
+        amp_dtype=_amp_dtype_from_precision(config.get("precision", "16-mixed")),
+        grad_clip_norm=float(
+            _stage_training_config(config.get("training", {}), args.stage or 1).get(
+                "gradient_clip", 1.0
+            )
+        ),
+        warmup_ratio=float(
+            _stage_training_config(config.get("training", {}), args.stage or 1).get(
+                "warmup_ratio", 0.05
+            )
+        ),
+        early_stopping_patience=int(
+            _stage_training_config(config.get("training", {}), args.stage or 1).get(
+                "early_stopping_patience", 8
+            )
+        ),
+        weight_decay=float(
+            _stage_training_config(config.get("training", {}), args.stage or 1).get(
+                "weight_decay", 0.01
+            )
+        ),
+        stage1_loss_weights=_stage_training_config(
+            config.get("training", {}), 1
+        ).get("loss_weights"),
     )
 
     logger.info(f"Models built. Total parameters: {sum(p.numel() for p in trainer.world_model.parameters()):,}")
-    logger.info(f"Checkpoint dir: {args.checkpoint_dir}")
+    logger.info(f"Checkpoint dir: {ckpt_dir}")
     logger.info(f"Device: {device}")
 
     if args.data_dir:
         logger.info(f"Data directory: {args.data_dir}")
         data_config = config.get("data", {})
+        training_config = config.get("training", {})
+        stage = args.stage if args.stage is not None else 1
+        stage_config = _stage_training_config(training_config, stage)
+        batch_size = int(stage_config["batch_size"])
+        num_workers = int(data_config.get("num_workers", 0))
+        max_samples = data_config.get("max_samples")
+        from torch.utils.data import DataLoader
 
-        if args.stage == 2:
-            # Stage 2: 使用 Stage2DatasetV2（碎片序列 → AR Planner 训练）
+        if stage == 2 and models["stage2_architecture"] == "architect":
+            from molego.data.architect_stage2 import (
+                build_architect_stage2_dataset,
+                collate_architect_stage2,
+            )
+            from molego.training.architect_stage2 import (
+                ArchitectStage2Trainer,
+                save_architect_delta_checkpoint,
+            )
+
+            architect_vocab = models["stage2_vocabulary"]
+            if architect_vocab is None:
+                raise RuntimeError("Architect vocabulary was not constructed")
+            stage1_trained = False
+            stage1_supervision_capabilities: dict[str, bool] = {}
+            if args.stage1_checkpoint:
+                stage1_checkpoint = torch.load(
+                    args.stage1_checkpoint, map_location="cpu", weights_only=True
+                )
+                if not isinstance(stage1_checkpoint, dict) or not isinstance(
+                    stage1_checkpoint.get("world_model"), dict
+                ):
+                    raise ValueError("Stage-1 checkpoint has no world_model state")
+                models["world_model"].load_state_dict(
+                    stage1_checkpoint["world_model"], strict=True
+                )
+                stage1_supervision_capabilities = dict(
+                    stage1_checkpoint.get("supervision_capabilities", {})
+                )
+                stage1_trained = True
+            train_dataset = build_architect_stage2_dataset(
+                args.data_dir,
+                vocabulary=architect_vocab,
+                replacement_atomic_nums=models["planner"].replacement_atomic_nums,
+            )
+            dataloader = DataLoader(
+                train_dataset,
+                batch_size=batch_size,
+                shuffle=True,
+                collate_fn=collate_architect_stage2,
+                num_workers=num_workers,
+            )
+            architect_trainer = ArchitectStage2Trainer(
+                world_model=models["world_model"],
+                planner=models["planner"],
+                device=device,
+                learning_rate=float(stage_config["lr"]),
+                weight_decay=float(stage_config.get("weight_decay", 0.01)),
+                gradient_clip=float(stage_config.get("gradient_clip", 1.0)),
+                stage1_trained=stage1_trained,
+                allow_untrained_stage1=bool(args.allow_untrained_stage1),
+            )
+            final_metrics = None
+            for epoch in range(int(stage_config["epochs"])):
+                for batch in dataloader:
+                    final_metrics = architect_trainer.train_batch(batch)
+                logger.info(
+                    f"Architect epoch {epoch + 1}/{stage_config['epochs']}: "
+                    f"{final_metrics}"
+                )
+            checkpoint_path = Path(ckpt_dir) / "architect_delta.pt"
+            stage2_config = config.get("stage2_model", {})
+            save_architect_delta_checkpoint(
+                checkpoint_path,
+                world_model=models["world_model"],
+                planner=models["planner"],
+                vocabulary=architect_vocab,
+                stage1_trained=stage1_trained,
+                official_checkpoint_path=stage2_config.get(
+                    "official_checkpoint_path"
+                ),
+                mapping_report=models["stage2_backbone_report"],
+                metadata={
+                    "scientific_supervision": False,
+                    "label_source": "architect_executable_fixture",
+                    "stage1_supervision_capabilities": (
+                        stage1_supervision_capabilities
+                    ),
+                    "final_metrics": final_metrics,
+                },
+            )
+            logger.info(f"Architect delta checkpoint: {checkpoint_path}")
+        elif stage == 2:
+            # Stage 2: Stage2DatasetV2 (fragment sequence -> AR Planner training)
             from molego.data.stage2_dataset import build_stage2_dataset, collate_stage2
-            from torch.utils.data import DataLoader
             train_dataset = build_stage2_dataset(
-                data_dir=args.data_dir,
-                vocab=vocab,
-                max_samples=data_config.get("max_samples"),
-                max_seq_len=config.get("planner", {}).get("max_steps", 50),
-                pocket_cutoff=data_config.get("pocket_cutoff", 10.0),
-                max_pocket_atoms=config.get("world_model", {}).get("max_atoms", 512),
+                args.data_dir,
+                fragment_vocab_size=max(119, vocab.size),
             )
             logger.info(f"Loaded {len(train_dataset)} Stage2 training samples")
             dataloader = DataLoader(
                 train_dataset,
-                batch_size=config.get("training", {}).get("batch_size", 32),
+                batch_size=batch_size,
                 shuffle=True,
                 collate_fn=collate_stage2,
-                num_workers=0,
+                num_workers=num_workers,
             )
             trainer.train_stage2(
                 dataloader,
-                epochs=config.get("training", {}).get("stage2_epochs", 30),
-                lr=config.get("training", {}).get("lr", 5e-5),
+                epochs=int(stage_config["epochs"]),
+                lr=float(stage_config["lr"]),
             )
-        else:
-            # Stage 1: 使用 PDBbindDataset（蛋白口袋 → 世界模型训练）
-            from molego.data.pdbbind_dataset import PDBbindDataset
+        elif stage == 3:
+            # Stage 3: Diffusion Refiner training
+            from molego.data.pdbbind_dataset import PDBbindDataset, collate_variable_length
             train_dataset = PDBbindDataset(
                 data_dir=args.data_dir,
                 cutoff=data_config.get("pocket_cutoff", 10.0),
-                max_atoms=data_config.get("max_atoms", 512),
+                max_atoms=data_config.get("max_pocket_atoms"),
+                max_samples=max_samples,
             )
-            logger.info(f"Loaded {len(train_dataset)} training samples")
-            trainer.train(train_dataset, stages=args.stage)
+            logger.info(f"Loaded {len(train_dataset)} training samples for Stage 3")
+            dataloader = DataLoader(
+                train_dataset,
+                batch_size=batch_size,
+                shuffle=True,
+                collate_fn=collate_variable_length,
+                num_workers=num_workers,
+            )
+            trainer.train_stage3(
+                dataloader,
+                epochs=int(stage_config["epochs"]),
+                lr=float(stage_config["lr"]),
+            )
+        else:
+            # Stage 1 trains only from a versioned processed manifest so that
+            # failures and train/validation splits are auditable.
+            from molego.data.pdbbind_dataset import collate_variable_length
+            from molego.data.stage1_preprocess import (
+                PocketBudgetBatchSampler,
+                ProcessedStage1Dataset,
+            )
+
+            requested_root = Path(args.data_dir)
+            processed_root = _resolve_stage1_processed_root(
+                requested_root,
+                data_config,
+            )
+            if processed_root != requested_root:
+                logger.info(
+                    "Resolved Stage 1 processed dataset from config: "
+                    f"{processed_root}"
+                )
+            if not (processed_root / "manifest.jsonl").is_file():
+                raise FileNotFoundError(
+                    "Stage 1 requires a processed dataset manifest. Run "
+                    "`python scripts/main.py preprocess-stage1 --data-dir "
+                    "data/raw/PDBBIND --output-dir data/processed/PD9E98~1` first."
+                )
+            train_dataset = ProcessedStage1Dataset(processed_root, split="train")
+            val_dataset = ProcessedStage1Dataset(processed_root, split="validation")
+            glide_xp_package = data_config.get("glide_xp_package")
+            if glide_xp_package:
+                from molego.data.glide_xp import GlideXPPackage
+                from molego.data.glide_xp_supervision import (
+                    GlideXPSupervisedDataset,
+                )
+
+                package = GlideXPPackage.from_directory(glide_xp_package)
+                mapping_radius = float(
+                    data_config.get("glide_xp_mapping_radius_A", 1.25)
+                )
+                require_coverage = bool(
+                    data_config.get("glide_xp_require_coverage", False)
+                )
+                train_dataset = GlideXPSupervisedDataset(
+                    train_dataset,
+                    package,
+                    mapping_radius_A=mapping_radius,
+                    require_coverage=require_coverage,
+                )
+                val_dataset = GlideXPSupervisedDataset(
+                    val_dataset,
+                    package,
+                    mapping_radius_A=mapping_radius,
+                    require_coverage=require_coverage,
+                )
+                logger.info(
+                    "Enabled validated Glide XP supervision: train=%s val=%s",
+                    train_dataset.coverage,
+                    val_dataset.coverage,
+                )
+            logger.info(f"Loaded {len(train_dataset)} training samples for Stage 1")
+            batch_sampler = PocketBudgetBatchSampler(
+                train_dataset,
+                max_samples=int(data_config.get("max_batch_samples", batch_size)),
+                max_atoms=int(data_config.get("max_batch_atoms", 2048)),
+                max_queries=int(data_config.get("max_batch_queries", 8192)),
+                shuffle=True,
+                seed=int(config.get("seed", 42)),
+            )
+            val_batch_sampler = PocketBudgetBatchSampler(
+                val_dataset,
+                max_samples=int(data_config.get("max_batch_samples", batch_size)),
+                max_atoms=int(data_config.get("max_batch_atoms", 2048)),
+                max_queries=int(data_config.get("max_batch_queries", 8192)),
+                shuffle=False,
+                seed=int(config.get("seed", 42)),
+            )
+            dataloader = DataLoader(
+                train_dataset,
+                batch_sampler=batch_sampler,
+                collate_fn=collate_variable_length,
+                num_workers=num_workers,
+                pin_memory=device == "cuda",
+                persistent_workers=num_workers > 0,
+            )
+            val_dataloader = DataLoader(
+                val_dataset,
+                batch_sampler=val_batch_sampler,
+                collate_fn=collate_variable_length,
+                num_workers=num_workers,
+                pin_memory=device == "cuda",
+                persistent_workers=num_workers > 0,
+            )
+            trainer.train_stage1(
+                dataloader,
+                epochs=int(stage_config["epochs"]),
+                lr=float(stage_config["lr"]),
+                val_dataloader=val_dataloader,
+            )
     else:
         logger.info("No data directory specified. Use --data-dir to start training.")
 
 
 def infer(args):
-    """推理模式。"""
+    """Inference mode."""
     logger.info("=== MoLego Inference ===")
     config = load_config(args.config)
 
@@ -220,11 +809,19 @@ def infer(args):
     models = build_models(config, device)
 
     pipeline = InferencePipeline(
+        world_model=models["world_model"],
+        planner=models["planner"],
+        refiner=models["refiner"],
+        constraint_engine=models["constraint_engine"],
+        validator=models["validator"],
+        scoring=models["scoring"],
+        affinity_predictor=models["affinity"],
+        tree_search=models["search"],
+        vinadock=models.get("vinadock"),
         device=device,
-        **models,
     )
 
-    # 加载 checkpoint（如果有）
+    # Load checkpoint if available
     if args.checkpoint and Path(args.checkpoint).exists():
         checkpoint = torch.load(args.checkpoint, map_location=device)
         if "world_model" in checkpoint:
@@ -250,8 +847,19 @@ def infer(args):
             logger.error(f"Unsupported pocket file format: {pocket_path.suffix}")
             return
 
-        results = pipeline.generate(
-            pocket_data,
+        # Extract tensors from pocket_data dict
+        atom_types = pocket_data.get("atom_types", pocket_data.get("types"))
+        coords = pocket_data["coords"]
+        features = pocket_data["features"]
+        mask = pocket_data.get("mask")
+        if mask is None:
+            mask = torch.ones(atom_types.shape[0], dtype=torch.bool)
+
+        results = pipeline.run(
+            atom_types=atom_types,
+            coords=coords,
+            features=features,
+            mask=mask,
             num_molecules=args.num_molecules,
             temperature=args.temperature,
         )
@@ -262,8 +870,189 @@ def infer(args):
         logger.info("No pocket PDB specified. Use --pocket-pdb to run inference.")
 
 
+def design(args):
+    """Run the model-independent autoregressive design episode."""
+    logger.info("=== MoLego Autoregressive Design ===")
+    config = load_config(args.config)
+    backend_config = config.get("planner_backend", {})
+    if backend_config.get("name", "local_ar") != "local_ar":
+        raise ValueError(
+            "The CLI currently supports local_ar only; API transports must be "
+            "injected through APIPlannerBackend in application code"
+        )
+
+    device = args.device
+    if device == "cuda" and not torch.cuda.is_available():
+        logger.warning("CUDA not available, falling back to CPU")
+        device = "cpu"
+
+    from molego.inference.design_pipeline import (
+        make_architect_backend_factory,
+        make_local_ar_backend_factory,
+    )
+    from molego.constructor.structure_refiner import Stage4RefinementConfig
+    from molego.planner.fragment_database import build_comprehensive_vocab
+    from molego.planner.fragment_vocab import FragmentVocabulary
+
+    vocab = FragmentVocabulary()
+    build_comprehensive_vocab(vocab, generate_conformers=False)
+    config.setdefault("planner", {})["vocab_size"] = vocab.size
+    models = build_models(config, device)
+
+    if args.checkpoint and models["stage2_architecture"] == "architect":
+        from molego.training.architect_stage2 import (
+            load_architect_delta_checkpoint,
+        )
+
+        load_report = load_architect_delta_checkpoint(
+            args.checkpoint,
+            planner=models["planner"],
+            vocabulary=models["stage2_vocabulary"],
+            world_model=models["world_model"],
+        )
+        metadata = load_report.get("metadata", {})
+        if isinstance(metadata, Mapping):
+            models["world_model"].stage1_supervision_capabilities = dict(
+                metadata.get("stage1_supervision_capabilities", {})
+            )
+        logger.info(f"Loaded Architect delta checkpoint from {args.checkpoint}")
+    elif args.checkpoint:
+        checkpoint_path = Path(args.checkpoint)
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"Checkpoint does not exist: {checkpoint_path}")
+        checkpoint = torch.load(
+            checkpoint_path, map_location=device, weights_only=True
+        )
+        for name in ("world_model", "planner"):
+            if name in checkpoint:
+                models[name].load_state_dict(checkpoint[name])
+        models["world_model"].stage1_supervision_capabilities = dict(
+            checkpoint.get("supervision_capabilities", {})
+        )
+        logger.info(f"Loaded checkpoint from {checkpoint_path}")
+    else:
+        logger.warning(
+            "No checkpoint supplied; outputs are integration diagnostics, not "
+            "scientific design results"
+        )
+
+    pocket_path = Path(args.pocket_pdb)
+    if args.reference_ligand:
+        if pocket_path.suffix.lower() not in (".pdb", ".pdbqt"):
+            raise ValueError(
+                "--reference-ligand requires a protein PDB/PDBQT input"
+            )
+        from molego.data.pdbbind_dataset import build_stage1_sample
+
+        pocket_data = build_stage1_sample(
+            pocket_path,
+            args.reference_ligand,
+            sample_id=args.pocket_id or pocket_path.stem,
+            cutoff=float(config.get("data", {}).get("pocket_cutoff", 10.0)),
+            max_atoms=config.get("data", {}).get("max_pocket_atoms"),
+            grid_spacing=float(config.get("data", {}).get("grid_spacing", 1.0)),
+            grid_padding=float(config.get("data", {}).get("query_radius", 6.0)),
+            max_query_points=int(
+                config.get("data", {}).get("max_query_points", 2048)
+            ),
+        )
+    elif pocket_path.suffix == ".pt":
+        pocket_data = torch.load(
+            pocket_path, map_location=device, weights_only=False
+        )
+        if not all(
+            key in pocket_data for key in ("query_coords", "query_features")
+        ):
+            raise ValueError(
+                "A .pt design pocket must contain ligand-defined query_coords "
+                "and query_features"
+            )
+    elif pocket_path.suffix.lower() in (".pdb", ".pdbqt"):
+        raise ValueError(
+            "Ligand-defined design requires --reference-ligand with a PDB/PDBQT "
+            "protein, or a .pt pocket containing ligand-defined queries"
+        )
+    else:
+        raise ValueError(f"Unsupported pocket file format: {pocket_path.suffix}")
+
+    atom_types = pocket_data.get("atom_types", pocket_data.get("types"))
+    if atom_types is None:
+        raise ValueError("Pocket data requires atom_types or types")
+    coords = pocket_data["coords"]
+    features = pocket_data["features"]
+    mask = pocket_data.get("mask")
+
+    tool_config = config.get("evaluation", {}).get("tools", {})
+    tools = _build_evaluation_tools(tool_config, models["constraint_engine"])
+
+    design_config = config.get("design", {})
+    stage4_config = Stage4RefinementConfig.from_mapping(
+        design_config.get("stage4", {})
+    )
+    episode_dir = (
+        resolve_run_dir(args.exp_id, create=True)
+        / "episodes"
+        / args.episode_id
+    )
+    models["planner"].to(device).eval()
+    if models["stage2_architecture"] == "architect":
+        backend_factory = make_architect_backend_factory(
+            planner=models["planner"],
+            vocabulary=models["stage2_vocabulary"],
+            temperature=backend_config.get("temperature", 1.0),
+            top_p=backend_config.get("top_p", 0.9),
+            max_keep=backend_config.get("max_keep", 2),
+        )
+    else:
+        backend_factory = make_local_ar_backend_factory(
+            planner=models["planner"],
+            fragment_vocab=vocab,
+            temperature=backend_config.get("temperature", 1.0),
+            top_p=backend_config.get("top_p", 0.9),
+            max_keep=backend_config.get("max_keep", 2),
+        )
+    pipeline = AutoregressiveDesignPipeline(
+        world_model=models["world_model"],
+        backend_factory=backend_factory,
+        evaluation_tools=tools,
+        device=device,
+        max_steps=design_config.get("max_steps", 20),
+        max_active_branches=design_config.get("max_active_branches", 8),
+        max_total_proposals=design_config.get("max_total_proposals", 200),
+        proposals_per_branch=design_config.get("proposals_per_branch", 3),
+        tier_budgets=config.get("evaluation", {}).get("tier_budgets", {}),
+        transcript_filename=design_config.get(
+            "transcript_filename", "generation_trace.jsonl"
+        ),
+        stage4_config=stage4_config,
+    )
+    episode = pipeline.run(
+        atom_types=atom_types,
+        coords=coords,
+        features=features,
+        mask=mask,
+        initial_smiles=args.initial_smiles,
+        pocket_id=args.pocket_id or pocket_path.stem,
+        episode_id=args.episode_id,
+        output_dir=episode_dir,
+        pocket_atom_numbers=pocket_data.get("atomic_numbers"),
+        pocket_refinement_features=pocket_data.get("refinement_features"),
+        query_coords=pocket_data.get("query_coords"),
+        query_features=pocket_data.get("query_features"),
+        query_mask=pocket_data.get("query_mask"),
+    )
+    logger.info(f"Episode status: {episode.status}")
+    logger.info(
+        f"Transcript: {episode_dir / design_config.get('transcript_filename', 'generation_trace.jsonl')}"
+    )
+    for index, state in enumerate(episode.terminal_states, start=1):
+        logger.info(
+            f"Terminal branch {index}: {state.molecule.canonical_smiles}"
+        )
+
+
 def _parse_pdb_pocket(pdb_path: str, cutoff: float = 10.0) -> dict:
-    """从 PDB 文件解析口袋原子坐标和类型。
+    """Parse pocket atom coordinates and types from a PDB file.
 
     Returns:
         dict with keys: coords (N,3), types (N,), features (N,F)
@@ -274,6 +1063,16 @@ def _parse_pdb_pocket(pdb_path: str, cutoff: float = 10.0) -> dict:
     }
     coords = []
     types = []
+    atomic_numbers = []
+    refinement_features = []
+    periodic_table = Chem.GetPeriodicTable()
+    protein_elements = (1, 6, 7, 8, 16, 34)
+    amino_acids = (
+        "ALA", "CYS", "ASP", "GLU", "PHE", "GLY", "HIS", "ILE", "LYS", "LEU",
+        "MET", "ASN", "PRO", "GLN", "ARG", "SER", "THR", "VAL", "TRP", "TYR",
+    )
+    amino_acid_indices = {name: index for index, name in enumerate(amino_acids)}
+    backbone_names = {"CA", "C", "N", "O"}
     with open(pdb_path) as f:
         for line in f:
             if not line.startswith(("ATOM  ", "HETATM")):
@@ -284,23 +1083,46 @@ def _parse_pdb_pocket(pdb_path: str, cutoff: float = 10.0) -> dict:
             element = element.upper()
             if element == "H":
                 continue
+            atomic_number = int(periodic_table.GetAtomicNumber(element.title()))
+            if atomic_number <= 0:
+                raise ValueError(f"Unknown PDB element: {element}")
             x = float(line[30:38])
             y = float(line[38:46])
             z = float(line[46:54])
             coords.append([x, y, z])
             types.append(_ELEMENT_MAP.get(element, 0))
+            atomic_numbers.append(atomic_number)
+            element_features = [
+                float(atomic_number == candidate) for candidate in protein_elements
+            ]
+            residue_features = [0.0] * len(amino_acids)
+            residue_index = amino_acid_indices.get(line[17:20].strip().upper())
+            if residue_index is not None:
+                residue_features[residue_index] = 1.0
+            atom_name = line[12:16].strip().upper()
+            refinement_features.append(
+                element_features
+                + residue_features
+                + [float(atom_name in backbone_names)]
+            )
 
     if not coords:
         raise ValueError(f"No atoms found in {pdb_path}")
 
     coords_t = torch.tensor(coords, dtype=torch.float32)
     types_t = torch.tensor(types, dtype=torch.long)
+    atomic_numbers_t = torch.tensor(atomic_numbers, dtype=torch.long)
     features = torch.zeros(len(coords), 6, dtype=torch.float32)
+    refinement_features_t = torch.tensor(
+        refinement_features, dtype=torch.float32
+    )
 
     return {
         "coords": coords_t,
         "types": types_t,
+        "atomic_numbers": atomic_numbers_t,
         "features": features,
+        "refinement_features": refinement_features_t,
     }
 
 
@@ -310,22 +1132,79 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  molego train --data-dir /data/pdbbind --checkpoint-dir ./checkpoints
-  molego infer --checkpoint ./checkpoints/stage3_epoch19.pt --pocket-pdb pocket.pdb
+  molego train --data-dir data/raw/pdbbind --exp-id EXP-001
+  molego infer --checkpoint results/EXP-001/checkpoints/stage3_epoch19.pt --pocket-pdb pocket.pdb
+  molego design --checkpoint model.pt --pocket-pdb pocket.pdb --episode-id local-001
         """,
     )
     parser.add_argument("--config", type=str, default=None, help="Path to YAML config file")
     parser.add_argument("--device", type=str, default="cuda", help="Device (cuda/cpu)")
     parser.add_argument("--verbose", "-v", action="store_true", help="Verbose logging")
+    parser.add_argument(
+        "--exp-id",
+        type=str,
+        default=None,
+        help="Experiment ID (EXP-XXX); sets results/EXP-XXX/checkpoints when --checkpoint-dir omitted",
+    )
 
     subparsers = parser.add_subparsers(dest="command")
 
+    preprocess_parser = subparsers.add_parser(
+        "preprocess-stage1", help="Build the versioned Stage 1 PDBbind dataset"
+    )
+    preprocess_parser.add_argument(
+        "--data-dir", type=str, default=str(default_data_dir())
+    )
+    preprocess_parser.add_argument(
+        "--output-dir",
+        type=str,
+        default="data/processed/PD9E98~1",
+    )
+    preprocess_parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume validated partial shards without reprocessing completed samples",
+    )
+
+    analyze_parser = subparsers.add_parser(
+        "analyze-stage1", help="Analyze a ligand-defined pocket with Stage 1"
+    )
+    analyze_parser.add_argument("--checkpoint", required=True)
+    analyze_parser.add_argument("--protein-pdb", required=True)
+    analyze_parser.add_argument("--reference-ligand", required=True)
+    analyze_parser.add_argument("--current-fragment", default=None)
+    analyze_parser.add_argument("--attachment-atom", type=int, default=None)
+    analyze_parser.add_argument("--growth-vector", type=float, nargs=3, default=None)
+    analyze_parser.add_argument("--pocket-id", default=None)
+    analyze_parser.add_argument("--output-dir", default=None)
+
     # Train subcommand
     train_parser = subparsers.add_parser("train", help="Train MoLego models")
-    train_parser.add_argument("--data-dir", type=str, default=None, help="Data directory")
-    train_parser.add_argument("--checkpoint-dir", type=str, default="./checkpoints", help="Checkpoint output directory")
+    train_parser.add_argument(
+        "--data-dir",
+        type=str,
+        default=str(default_data_dir()),
+        help="Data directory (default: data/raw/pdbbind)",
+    )
+    train_parser.add_argument(
+        "--checkpoint-dir",
+        type=str,
+        default=None,
+        help="Checkpoint output directory (default: results/local_dev/checkpoints or results/EXP-XXX/checkpoints)",
+    )
     train_parser.add_argument("--wandb", action="store_true", help="Enable W&B logging")
     train_parser.add_argument("--stage", type=int, default=None, help="Train specific stage (1/2/3/joint)")
+    train_parser.add_argument(
+        "--stage1-checkpoint",
+        type=str,
+        default=None,
+        help="Required trained Stage-1 checkpoint for Architect Stage 2",
+    )
+    train_parser.add_argument(
+        "--allow-untrained-stage1",
+        action="store_true",
+        help="Engineering-smoke override; outputs are not scientific results",
+    )
 
     # Inference subcommand
     infer_parser = subparsers.add_parser("infer", help="Run inference")
@@ -334,15 +1213,50 @@ Examples:
     infer_parser.add_argument("--num-molecules", type=int, default=10, help="Number of molecules to generate")
     infer_parser.add_argument("--temperature", type=float, default=1.0, help="Sampling temperature")
 
+    # Model-independent autoregressive design subcommand
+    design_parser = subparsers.add_parser(
+        "design", help="Run a bounded planner/build/evaluate/decide episode"
+    )
+    design_parser.add_argument(
+        "--checkpoint", type=str, default=None, help="Checkpoint file path"
+    )
+    design_parser.add_argument(
+        "--pocket-pdb", type=str, required=True, help="Pocket PDB/PDBQT/PT file"
+    )
+    design_parser.add_argument(
+        "--reference-ligand",
+        type=str,
+        default=None,
+        help=(
+            "Positioned SDF/MOL2 ligand used only to define the pocket cavity; "
+            "required for typed Stage-1 opportunities"
+        ),
+    )
+    design_parser.add_argument(
+        "--initial-smiles", type=str, default=None, help="Optional starting ligand"
+    )
+    design_parser.add_argument(
+        "--pocket-id", type=str, default=None, help="Stable pocket identifier"
+    )
+    design_parser.add_argument(
+        "--episode-id", type=str, required=True, help="Unique episode identifier"
+    )
+
     args = parser.parse_args()
 
     if args.verbose:
         logging.getLogger("molego").setLevel(logging.DEBUG)
 
-    if args.command == "train":
+    if args.command == "preprocess-stage1":
+        preprocess_stage1(args)
+    elif args.command == "analyze-stage1":
+        analyze_stage1(args)
+    elif args.command == "train":
         train(args)
     elif args.command == "infer":
         infer(args)
+    elif args.command == "design":
+        design(args)
     else:
         parser.print_help()
 

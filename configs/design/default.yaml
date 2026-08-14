@@ -1,0 +1,31 @@
+# Bounded model-independent design episode
+max_steps: 20
+max_active_branches: 8
+max_total_proposals: 200
+proposals_per_branch: 3
+transcript_filename: generation_trace.jsonl
+
+# Stage 4 terminal structure rationalization.  TargetDiff is opt-in and must be
+# supplied through a validated backend; force-field refinement remains available
+# without a diffusion checkpoint.
+stage4:
+  enabled: true
+  targetdiff_enabled: false
+  targetdiff_time_upper: 200
+  targetdiff_time_lower: 0
+  targetdiff_cycles: 1
+  force_field: MMFF94s
+  max_iterations: 500
+  force_tolerance: 1.0e-4
+  energy_tolerance: 1.0e-6
+  energy_acceptance_tolerance: 1.0e-5
+  require_convergence: true
+  position_restraint_max_displacement: 0.5
+  position_restraint_force_constant: 100.0
+  nonbonded_threshold: 10.0
+  max_heavy_atom_rmsd: 2.0
+  min_protein_ligand_vdw_ratio: 0.75
+  clash_ratio_tolerance: 1.0e-3
+  # PoseBusters-style strain reference: independent ETKDGv3 conformers.
+  reference_conformers: 50
+  random_seed: 42

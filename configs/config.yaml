@@ -3,15 +3,20 @@
 defaults:
   - _self_
   - model: default
+  - stage2_model: legacy_ar
   - training: default
   - data: default
+  - design: default
+  - planner_backend: default
+  - evaluation: default
 
 project_name: molego
 seed: 42
 device: cuda
 mixed_precision: true
 
-# 多 GPU 配置 (4×48GB NVIDIA RTX 5880 Ada)
-gpus: 4
-strategy: ddp
+# Local workstation: 1× NVIDIA GeForce RTX 5080 (16GB, sm_120)
+# Multi-GPU DDP (e.g. 4× RTX 5880 Ada) is a future cluster target.
+gpus: 1
+strategy: auto
 precision: bf16-mixed

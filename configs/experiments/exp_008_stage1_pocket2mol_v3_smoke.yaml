@@ -1,0 +1,14 @@
+experiment_id: EXP-008
+seed: 42
+data:
+  source: data/raw/pdbbind
+  version: PDBbind-v2020R1-reprocessed-2024
+  pocket_selection: pocket2mol_residue10
+  pocket_cutoff: 10.0
+  max_pocket_atoms: 2048
+  query_radius: 6.0
+  max_query_points: 512
+  max_samples: 4
+output:
+  processed_dir: data/processed/pdbbind_stage1_v3_smoke_EXP-008
+  run_dir: results/EXP-008

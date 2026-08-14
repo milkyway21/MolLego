@@ -9,6 +9,8 @@ logger = logging.getLogger(__name__)
 
 def validate_smiles(smiles: str) -> bool:
     """验证 SMILES 字符串是否合法。"""
+    if not smiles or not smiles.strip():
+        return False
     try:
         from rdkit import Chem
         mol = Chem.MolFromSmiles(smiles)

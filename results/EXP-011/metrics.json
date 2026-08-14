@@ -1,0 +1,11 @@
+{
+  "energy_non_increasing": 0,
+  "finite_coordinate_branches": 0,
+  "force_field_converged": 0,
+  "max_heavy_atom_rmsd_angstrom": 0.0,
+  "mean_energy_delta_kcal_mol": 0.0,
+  "stage4_accepted": 0,
+  "targetdiff_used": 0,
+  "terminal_branches": 0,
+  "topology_and_stereo_preserved": 0
+}

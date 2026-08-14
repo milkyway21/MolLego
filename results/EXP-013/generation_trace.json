@@ -1,0 +1,2791 @@
+[
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "KEEP_TERMINATE",
+      "proposal_id": "P_B00_0_0000",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "TERMINATED",
+      "child_branch_id": "B01",
+      "child_state": {
+        "branch_id": "B01",
+        "history_summary": [
+          "terminate:P_B00_0_0000"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "terminate",
+              "fragment_id": null,
+              "operation": "TERMINATE"
+            }
+          ],
+          "prev_action_id": 13,
+          "seq_tokens": [
+            0
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[CH2:1]1[CH2:2][CH2:3][CH2:4]1",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6
+          ],
+          "attachment_atoms": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ]
+          ],
+          "canonical_smiles": "C1CCC1",
+          "coordinates": [
+            [
+              0.4455952408102948,
+              0.9761167392082367,
+              0.07715908248232818
+            ],
+            [
+              0.9790239719108679,
+              -0.4427299899821139,
+              -0.053039323042594996
+            ],
+            [
+              -0.4455965104500694,
+              -0.9761164006107511,
+              -0.07715969458388305
+            ],
+            [
+              -0.9790248876919725,
+              0.4427308309266156,
+              0.053038440930800984
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "TERMINATED",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0000",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "terminate",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": null,
+      "fragment_ring_atoms": [],
+      "fragment_smiles": null,
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "terminate",
+          "fragment_id": null,
+          "operation": "TERMINATE"
+        },
+        "architecture": "architect",
+        "candidate_rank": 0,
+        "model_score": -1.953760027885437,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "TERMINATE",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0000",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": []
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "KEEP_CONTINUE",
+      "proposal_id": "P_B00_0_0001",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B02",
+      "child_state": {
+        "branch_id": "B02",
+        "history_summary": [
+          "close_ring:P_B00_0_0001"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "close_ring",
+              "fragment_id": null,
+              "operation": "CLOSE_RING"
+            }
+          ],
+          "prev_action_id": 3,
+          "seq_tokens": [
+            0
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[CH2:1]1[CH:2]2[CH2:3][CH:4]12",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6
+          ],
+          "attachment_atoms": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              1,
+              3,
+              1
+            ]
+          ],
+          "canonical_smiles": "C1C2CC12",
+          "coordinates": [
+            [
+              1.2782793441660614,
+              0.13815443868793897,
+              -0.022398336711241137
+            ],
+            [
+              -0.04252498316624156,
+              0.13375105158778722,
+              -0.7582843314049817
+            ],
+            [
+              -1.2014996381053062,
+              0.42651911460810243,
+              0.16753874086538748
+            ],
+            [
+              0.025741951936763215,
+              -0.2571972338997492,
+              0.7265434991727661
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0001",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "close_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": null,
+      "fragment_ring_atoms": [],
+      "fragment_smiles": null,
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "close_ring",
+          "fragment_id": null,
+          "operation": "CLOSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 1,
+        "model_score": -2.8053736686706543,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "CLOSE_RING",
+      "parent_atom": 1,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0001",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": 3,
+      "target_hotspot_id": null,
+      "target_ring_atoms": []
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "KEEP_CONTINUE",
+      "proposal_id": "P_B00_0_0002",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B03",
+      "child_state": {
+        "branch_id": "B03",
+        "history_summary": [
+          "close_ring:P_B00_0_0002"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "close_ring",
+              "fragment_id": null,
+              "operation": "CLOSE_RING"
+            }
+          ],
+          "prev_action_id": 3,
+          "seq_tokens": [
+            0
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[CH:1]12[CH2:2][CH:3]1[CH2:4]2",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6
+          ],
+          "attachment_atoms": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              0,
+              2,
+              1
+            ]
+          ],
+          "canonical_smiles": "C1C2CC12",
+          "coordinates": [
+            [
+              -0.05556740911835393,
+              -0.3201632255035394,
+              -0.6990114072173556
+            ],
+            [
+              -1.2629801224841286,
+              0.24119353100938307,
+              0.017194913522488663
+            ],
+            [
+              0.06301002473830188,
+              0.19953145613638906,
+              0.742578898888064
+            ],
+            [
+              1.229097953230761,
+              0.3121056002431213,
+              -0.21332908416975158
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0002",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "close_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": null,
+      "fragment_ring_atoms": [],
+      "fragment_smiles": null,
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "close_ring",
+          "fragment_id": null,
+          "operation": "CLOSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 2,
+        "model_score": -2.8054420948028564,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "CLOSE_RING",
+      "parent_atom": 0,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0002",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": 2,
+      "target_hotspot_id": null,
+      "target_ring_atoms": []
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0003",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B04",
+      "child_state": {
+        "branch_id": "B04",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0003"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[c:1]12[c:2]([cH:5][c:6]3[c:7]([cH:8]1)[CH2:9][CH2:10][CH2:11][NH:12][CH2:13]3)[CH2:3][CH2:4]2",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            7,
+            6
+          ],
+          "attachment_atoms": [
+            2,
+            3,
+            4,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              4
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              1,
+              4,
+              4
+            ],
+            [
+              4,
+              5,
+              4
+            ],
+            [
+              5,
+              6,
+              4
+            ],
+            [
+              6,
+              7,
+              4
+            ],
+            [
+              6,
+              8,
+              1
+            ],
+            [
+              8,
+              9,
+              1
+            ],
+            [
+              9,
+              10,
+              1
+            ],
+            [
+              10,
+              11,
+              1
+            ],
+            [
+              11,
+              12,
+              1
+            ],
+            [
+              7,
+              0,
+              4
+            ],
+            [
+              12,
+              5,
+              1
+            ]
+          ],
+          "canonical_smiles": "c1c2c(cc3c1CCCNC3)CC2",
+          "coordinates": [
+            [
+              2.1316462153301727,
+              0.7766495451367555,
+              0.22275263349155158
+            ],
+            [
+              2.237287656979009,
+              -0.6044842990127707,
+              -0.05633565631033644
+            ],
+            [
+              3.69478049166384,
+              -0.5744693943606427,
+              0.25065787364054515
+            ],
+            [
+              3.5863875495277693,
+              0.8438802850859449,
+              0.5368215406445305
+            ],
+            [
+              1.1643087050839294,
+              -1.3759078866942767,
+              -0.44217020059137585
+            ],
+            [
+              -0.08366400209823877,
+              -0.6988629724671528,
+              -0.5525469968372131
+            ],
+            [
+              -0.19283254811926884,
+              0.7152319093668128,
+              -0.26538018494600446
+            ],
+            [
+              0.9465389888138427,
+              1.471571870667776,
+              0.13310605520540883
+            ],
+            [
+              -1.524013287747781,
+              1.4199821544794573,
+              -0.37088169715724856
+            ],
+            [
+              -2.53602744280004,
+              0.8718773985101297,
+              0.6441527288765674
+            ],
+            [
+              -3.2037344024520285,
+              -0.43243501360843245,
+              0.17753103540388915
+            ],
+            [
+              -2.278086295385818,
+              -1.5741920325127277,
+              0.15063487240673049
+            ],
+            [
+              -1.3046425221440987,
+              -1.4962881021869952,
+              -0.9489818568917852
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0003",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        0,
+        1
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 3,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0003",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        0,
+        1
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0004",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B05",
+      "child_state": {
+        "branch_id": "B05",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0004"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[c:1]12[c:2]([c:8]3[c:7]([cH:6][cH:5]1)[CH2:13][NH:12][CH2:11][CH2:10][CH2:9]3)[CH2:3][CH2:4]2",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            7,
+            6
+          ],
+          "attachment_atoms": [
+            2,
+            3,
+            4,
+            5,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              4
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              0,
+              4,
+              4
+            ],
+            [
+              4,
+              5,
+              4
+            ],
+            [
+              5,
+              6,
+              4
+            ],
+            [
+              6,
+              7,
+              4
+            ],
+            [
+              7,
+              1,
+              4
+            ],
+            [
+              7,
+              8,
+              1
+            ],
+            [
+              8,
+              9,
+              1
+            ],
+            [
+              9,
+              10,
+              1
+            ],
+            [
+              10,
+              11,
+              1
+            ],
+            [
+              11,
+              12,
+              1
+            ],
+            [
+              12,
+              6,
+              1
+            ]
+          ],
+          "canonical_smiles": "c1cc2c(c3c1CC3)CCCNC2",
+          "coordinates": [
+            [
+              2.3258814589905166,
+              0.6240005122085214,
+              -0.11451365101823612
+            ],
+            [
+              1.418927372754324,
+              -0.4423194227970472,
+              0.08703386927271499
+            ],
+            [
+              2.506240075769696,
+              -1.4342746910442474,
+              -0.14726862294971327
+            ],
+            [
+              3.43666686264511,
+              -0.33997084296501895,
+              -0.3511319237639651
+            ],
+            [
+              1.9547986592519124,
+              1.946798291784989,
+              -0.03937296865323364
+            ],
+            [
+              0.5893789773427379,
+              2.1808371814602046,
+              0.25027877358796374
+            ],
+            [
+              -0.3555381137992318,
+              1.1108295621945428,
+              0.44030565070002364
+            ],
+            [
+              0.07960514590571616,
+              -0.25440947664034996,
+              0.37687801550686234
+            ],
+            [
+              -0.8409184900675475,
+              -1.4261631952162788,
+              0.546858951211699
+            ],
+            [
+              -1.8580712174643184,
+              -1.5088067823628881,
+              -0.6001569178105927
+            ],
+            [
+              -2.5440591628755684,
+              -0.16531869029290788,
+              -0.917855909692577
+            ],
+            [
+              -2.858605070717747,
+              0.5944150190945489,
+              0.3008661830054071
+            ],
+            [
+              -1.7916614719048827,
+              1.4990908700246652,
+              0.7805490825438849
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0004",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        0,
+        5
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 4,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0004",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        0,
+        1
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0005",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B06",
+      "child_state": {
+        "branch_id": "B06",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0005"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[c:1]12[c:2]([c:6]3[c:7]([cH:8][cH:5]1)[CH2:9][CH2:10][CH2:11][NH:12][CH2:13]3)[CH2:3][CH2:4]2",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            7,
+            6
+          ],
+          "attachment_atoms": [
+            2,
+            3,
+            4,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              4
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              4,
+              0,
+              4
+            ],
+            [
+              1,
+              5,
+              4
+            ],
+            [
+              5,
+              6,
+              4
+            ],
+            [
+              6,
+              7,
+              4
+            ],
+            [
+              6,
+              8,
+              1
+            ],
+            [
+              8,
+              9,
+              1
+            ],
+            [
+              9,
+              10,
+              1
+            ],
+            [
+              10,
+              11,
+              1
+            ],
+            [
+              11,
+              12,
+              1
+            ],
+            [
+              7,
+              4,
+              4
+            ],
+            [
+              12,
+              5,
+              1
+            ]
+          ],
+          "canonical_smiles": "c1cc2c(c3c1CC3)CNCCC2",
+          "coordinates": [
+            [
+              -2.4074265918716646,
+              0.6909630494196384,
+              -0.5254480089108731
+            ],
+            [
+              -1.5916995686858912,
+              -0.3572844578697778,
+              -0.03950416970662035
+            ],
+            [
+              -2.79828975358401,
+              -1.1800753289408235,
+              0.25908092208570427
+            ],
+            [
+              -3.6338456597752753,
+              -0.10606896300549071,
+              -0.24342683459538528
+            ],
+            [
+              -1.8993249007381103,
+              1.8745463524642922,
+              -1.0061293376953242
+            ],
+            [
+              -0.20928209806172796,
+              -0.2973900834052063,
+              -0.0024491684249352166
+            ],
+            [
+              0.36055003851947637,
+              0.9418716382700568,
+              -0.46727358094632476
+            ],
+            [
+              -0.48983910827014954,
+              1.987111278421521,
+              -0.9771795367668589
+            ],
+            [
+              1.8584545011098808,
+              1.178425703517159,
+              -0.5209698314066673
+            ],
+            [
+              2.6004812600785945,
+              0.6378395267707947,
+              0.7083255763976113
+            ],
+            [
+              2.925082275549773,
+              -0.8601648548715973,
+              0.585002742641205
+            ],
+            [
+              1.858043324665447,
+              -1.6164784211502454,
+              -0.0855448646354503
+            ],
+            [
+              0.564451470635976,
+              -1.4507742050321157,
+              0.5873496903236228
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0005",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        1,
+        2
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 5,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0005",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        0,
+        1
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0006",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B07",
+      "child_state": {
+        "branch_id": "B07",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0006"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[C:1]123[C:2]([CH2:3][CH2:4]1)([CH:8]=[CH:5][CH:6]=[CH:7]2)[CH2:9][CH2:10][CH2:11][NH:12][CH2:13]3",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            7,
+            6
+          ],
+          "attachment_atoms": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              4,
+              5,
+              1
+            ],
+            [
+              5,
+              6,
+              2
+            ],
+            [
+              6,
+              0,
+              1
+            ],
+            [
+              1,
+              7,
+              1
+            ],
+            [
+              1,
+              8,
+              1
+            ],
+            [
+              8,
+              9,
+              1
+            ],
+            [
+              9,
+              10,
+              1
+            ],
+            [
+              10,
+              11,
+              1
+            ],
+            [
+              11,
+              12,
+              1
+            ],
+            [
+              7,
+              4,
+              2
+            ],
+            [
+              12,
+              0,
+              1
+            ]
+          ],
+          "canonical_smiles": "C1=CC23CCCNCC2(C=C1)CC3",
+          "coordinates": [
+            [
+              0.7174788302436625,
+              0.6436825445363734,
+              0.13401264198074175
+            ],
+            [
+              0.24439744300635333,
+              -0.8338205148989302,
+              0.4036679757933481
+            ],
+            [
+              0.8000023633385633,
+              -0.7122482747835259,
+              1.836595384028828
+            ],
+            [
+              1.1041501432944771,
+              0.766884530595096,
+              1.6156461188803233
+            ],
+            [
+              2.021842691289148,
+              -1.6380408572808651,
+              -1.167208935085148
+            ],
+            [
+              2.539763805688154,
+              -0.278451736925443,
+              -1.3227143561789148
+            ],
+            [
+              1.9663232897226308,
+              0.7622343503983332,
+              -0.7225854367848105
+            ],
+            [
+              0.9772010276847146,
+              -1.90371584750322,
+              -0.3863503924451012
+            ],
+            [
+              -1.2855538489209193,
+              -1.1398204901283644,
+              0.4369296431408474
+            ],
+            [
+              -2.035069732082652,
+              -0.589281579588576,
+              -0.7806516423236178
+            ],
+            [
+              -2.5472725038986326,
+              0.8342859649287696,
+              -0.514883630634535
+            ],
+            [
+              -1.6076877438633093,
+              1.6078094400359706,
+              0.31022641677377
+            ],
+            [
+              -0.2962330079081867,
+              1.722805343924743,
+              -0.33901330362954274
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0006",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        3,
+        4
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 6,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0006",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        0,
+        1
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0007",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B08",
+      "child_state": {
+        "branch_id": "B08",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0007"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[CH:1]12[CH:2]([CH2:3][CH2:4]1)[CH2:11][NH:12][CH2:13][c:8]1[cH:7][cH:6][cH:5][cH:10][c:9]12",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            7,
+            6
+          ],
+          "attachment_atoms": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              4,
+              5,
+              4
+            ],
+            [
+              5,
+              6,
+              4
+            ],
+            [
+              6,
+              7,
+              4
+            ],
+            [
+              7,
+              8,
+              4
+            ],
+            [
+              8,
+              9,
+              4
+            ],
+            [
+              8,
+              0,
+              1
+            ],
+            [
+              1,
+              10,
+              1
+            ],
+            [
+              10,
+              11,
+              1
+            ],
+            [
+              11,
+              12,
+              1
+            ],
+            [
+              9,
+              4,
+              4
+            ],
+            [
+              12,
+              7,
+              1
+            ]
+          ],
+          "canonical_smiles": "c1ccc2c(c1)CNCC1CCC21",
+          "coordinates": [
+            [
+              -0.7418824924338293,
+              1.0012627325971137,
+              -0.45434534378849156
+            ],
+            [
+              -1.8836889696835943,
+              0.02033023823930508,
+              -0.7410675050336497
+            ],
+            [
+              -2.6969438123618974,
+              0.6609080444525977,
+              0.3924373476640562
+            ],
+            [
+              -1.505695934827323,
+              1.5437591041527148,
+              0.7512180600412726
+            ],
+            [
+              3.0032361972981576,
+              1.4658530033779507,
+              -0.1541951433869314
+            ],
+            [
+              3.4709402457201537,
+              0.2722799214309245,
+              0.3728566401103323
+            ],
+            [
+              2.579523419017039,
+              -0.7562664634294275,
+              0.6587716026254381
+            ],
+            [
+              1.193675145806005,
+              -0.6195665300268292,
+              0.42984703119576967
+            ],
+            [
+              0.7077645329350493,
+              0.6025567344432585,
+              -0.15004001908439052
+            ],
+            [
+              1.6443660372664481,
+              1.6304950596412289,
+              -0.40617442694996975
+            ],
+            [
+              -1.5980722443264912,
+              -1.45621242946378,
+              -0.52042517505759
+            ],
+            [
+              -1.0498827081621536,
+              -1.6546934791457137,
+              0.8226373437207394
+            ],
+            [
+              0.3912754525817437,
+              -1.8584995449277586,
+              0.777426817846026
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0007",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        6,
+        7
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 7,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0007",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        0,
+        1
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0008",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B09",
+      "child_state": {
+        "branch_id": "B09",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0008"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[CH:1]12[CH:2]([CH2:3][CH2:4]1)[NH:12][CH2:13][c:8]1[cH:7][cH:6][cH:5][cH:10][c:9]1[CH2:11]2",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            7,
+            6
+          ],
+          "attachment_atoms": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              4,
+              5,
+              4
+            ],
+            [
+              5,
+              6,
+              4
+            ],
+            [
+              6,
+              7,
+              4
+            ],
+            [
+              7,
+              8,
+              4
+            ],
+            [
+              8,
+              9,
+              4
+            ],
+            [
+              8,
+              10,
+              1
+            ],
+            [
+              10,
+              0,
+              1
+            ],
+            [
+              1,
+              11,
+              1
+            ],
+            [
+              11,
+              12,
+              1
+            ],
+            [
+              9,
+              4,
+              4
+            ],
+            [
+              12,
+              7,
+              1
+            ]
+          ],
+          "canonical_smiles": "c1ccc2c(c1)CNC1CCC1C2",
+          "coordinates": [
+            [
+              -1.3230270324468991,
+              -0.8516757426691538,
+              0.40102136070400063
+            ],
+            [
+              -1.7772728432692866,
+              0.6080439930032748,
+              0.34565241298148
+            ],
+            [
+              -3.163097365239424,
+              0.1539286302861694,
+              -0.11188054911817907
+            ],
+            [
+              -2.7171114187894205,
+              -1.2998186891883345,
+              -0.036663037699753
+            ],
+            [
+              3.447926651665977,
+              -0.9888072450575771,
+              0.3059698982272609
+            ],
+            [
+              3.6399664270325416,
+              0.3785284341620645,
+              0.4741621452974138
+            ],
+            [
+              2.575006745169829,
+              1.2605540268273572,
+              0.296169492269879
+            ],
+            [
+              1.2942295496282377,
+              0.7952734156677392,
+              -0.05815253412608638
+            ],
+            [
+              1.0976158854941005,
+              -0.6091307531668737,
+              -0.22235806425628885
+            ],
+            [
+              2.1900654477557984,
+              -1.4798165668061136,
+              -0.03997230856129758
+            ],
+            [
+              -0.22900689252146217,
+              -1.2150800932692027,
+              -0.6143510373626063
+            ],
+            [
+              -1.0773158265107188,
+              1.3811307482305735,
+              -0.689322244010585
+            ],
+            [
+              0.21667736612434618,
+              1.8636028860545264,
+              -0.1926894662708704
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0008",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        7,
+        8
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 8,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0008",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        0,
+        1
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0009",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B10",
+      "child_state": {
+        "branch_id": "B10",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0009"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[CH:1]12[CH:2]([CH2:3][CH2:4]1)[CH2:13][c:8]1[cH:7][cH:6][cH:5][cH:10][c:9]1[CH2:11][CH2:12]2",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6
+          ],
+          "attachment_atoms": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              4,
+              5,
+              4
+            ],
+            [
+              5,
+              6,
+              4
+            ],
+            [
+              6,
+              7,
+              4
+            ],
+            [
+              7,
+              8,
+              4
+            ],
+            [
+              8,
+              9,
+              4
+            ],
+            [
+              8,
+              10,
+              1
+            ],
+            [
+              10,
+              11,
+              1
+            ],
+            [
+              11,
+              0,
+              1
+            ],
+            [
+              1,
+              12,
+              1
+            ],
+            [
+              9,
+              4,
+              4
+            ],
+            [
+              12,
+              7,
+              1
+            ]
+          ],
+          "canonical_smiles": "c1ccc2c(c1)CCC1CCC1C2",
+          "coordinates": [
+            [
+              -1.668500152913044,
+              -0.5634105557998333,
+              0.5972382312186065
+            ],
+            [
+              -1.2903854873006648,
+              0.9378968530389793,
+              0.55365793911954
+            ],
+            [
+              -2.683318520454517,
+              1.2405255743048422,
+              -0.014436519941215534
+            ],
+            [
+              -2.980115173589023,
+              -0.2510948070073268,
+              -0.1170184705238499
+            ],
+            [
+              3.596002363609972,
+              -0.5173272225150748,
+              0.18720984363031828
+            ],
+            [
+              3.423308421647154,
+              0.8008727609926622,
+              0.6119847283629726
+            ],
+            [
+              2.19343902997713,
+              1.438353255058543,
+              0.43335014483830225
+            ],
+            [
+              1.1258595785764853,
+              0.7605173298506953,
+              -0.179520295083852
+            ],
+            [
+              1.2990943846449157,
+              -0.5688332764450853,
+              -0.6095886328741383
+            ],
+            [
+              2.537959607038701,
+              -1.2037290936615779,
+              -0.413387993374727
+            ],
+            [
+              0.13118671870139173,
+              -1.3448014015350265,
+              -1.1627007112695564
+            ],
+            [
+              -0.831805432762647,
+              -1.709557930275062,
+              -0.03377059606386328
+            ],
+            [
+              -0.1886784266103579,
+              1.453451447646749,
+              -0.3955886145612121
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0009",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        8,
+        9
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 9,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0009",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        0,
+        1
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0010",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B11",
+      "child_state": {
+        "branch_id": "B11",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0010"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[CH:1]12[CH:2]([CH2:3][CH2:4]1)[c:8]1[cH:7][cH:6][cH:5][cH:10][c:9]1[CH2:11][CH2:12][CH2:13]2",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6
+          ],
+          "attachment_atoms": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              1
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              4,
+              5,
+              4
+            ],
+            [
+              5,
+              6,
+              4
+            ],
+            [
+              6,
+              7,
+              4
+            ],
+            [
+              7,
+              8,
+              4
+            ],
+            [
+              8,
+              9,
+              4
+            ],
+            [
+              8,
+              10,
+              1
+            ],
+            [
+              10,
+              11,
+              1
+            ],
+            [
+              11,
+              12,
+              1
+            ],
+            [
+              12,
+              0,
+              1
+            ],
+            [
+              9,
+              4,
+              4
+            ],
+            [
+              1,
+              7,
+              1
+            ]
+          ],
+          "canonical_smiles": "c1ccc2c(c1)CCCC1CCC21",
+          "coordinates": [
+            [
+              -1.529905659231092,
+              0.6191619433425953,
+              -0.18862658386969677
+            ],
+            [
+              -0.8821089747683284,
+              -0.6058027809620219,
+              0.43552202259801087
+            ],
+            [
+              -2.0808021769073552,
+              -1.440955859229893,
+              -0.01641399332602735
+            ],
+            [
+              -2.8347481661799594,
+              -0.14855600293703924,
+              -0.34487645641073317
+            ],
+            [
+              3.1467991108891615,
+              -1.3267022636751096,
+              -0.9144570380221051
+            ],
+            [
+              2.238123759067515,
+              -2.3770408438937753,
+              -0.8133357692815903
+            ],
+            [
+              0.9289992276037053,
+              -2.1321024198941743,
+              -0.4014986266432452
+            ],
+            [
+              0.5044612957010457,
+              -0.8249693290120085,
+              -0.10712686078577001
+            ],
+            [
+              1.4471246712684303,
+              0.25230122535310967,
+              -0.15320620632242418
+            ],
+            [
+              2.7560743380132613,
+              -0.026535212563239725,
+              -0.5912091364671447
+            ],
+            [
+              1.1032749319613373,
+              1.7286598265770292,
+              0.112031653804067
+            ],
+            [
+              0.040759531064064866,
+              2.020349775210933,
+              1.2042629375136142
+            ],
+            [
+              -1.4262522336876668,
+              1.8255479649222832,
+              0.740073097436752
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0010",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        9,
+        10
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 10,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0010",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        0,
+        1
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  },
+  {
+    "architecture": "architect",
+    "decision": {
+      "decision": "DROP",
+      "proposal_id": "P_B00_0_0011",
+      "reason": "uncalibrated Architect model-prior ranking after hard gates"
+    },
+    "observation": {
+      "build_status": "SUCCESS",
+      "child_branch_id": "B12",
+      "child_state": {
+        "branch_id": "B12",
+        "history_summary": [
+          "fuse_ring:P_B00_0_0011"
+        ],
+        "metadata": {
+          "architect_history": [
+            {
+              "chemical_action": "fuse_ring",
+              "fragment_id": 89,
+              "operation": "FUSE_RING"
+            }
+          ],
+          "prev_action_id": 11,
+          "seq_tokens": [
+            0,
+            89
+          ]
+        },
+        "molecule": {
+          "atom_mapped_smiles": "[CH2:1]1[c:2]2[c:3]([cH:5][c:6]3[c:7]([cH:8]2)[CH2:9][CH2:10][CH2:11][NH:12][CH2:13]3)[CH2:4]1",
+          "atom_numbers": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            7,
+            6
+          ],
+          "attachment_atoms": [
+            0,
+            3,
+            4,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "bonds": [
+            [
+              0,
+              1,
+              1
+            ],
+            [
+              1,
+              2,
+              4
+            ],
+            [
+              2,
+              3,
+              1
+            ],
+            [
+              3,
+              0,
+              1
+            ],
+            [
+              2,
+              4,
+              4
+            ],
+            [
+              4,
+              5,
+              4
+            ],
+            [
+              5,
+              6,
+              4
+            ],
+            [
+              6,
+              7,
+              4
+            ],
+            [
+              6,
+              8,
+              1
+            ],
+            [
+              8,
+              9,
+              1
+            ],
+            [
+              9,
+              10,
+              1
+            ],
+            [
+              10,
+              11,
+              1
+            ],
+            [
+              11,
+              12,
+              1
+            ],
+            [
+              7,
+              1,
+              4
+            ],
+            [
+              12,
+              5,
+              1
+            ]
+          ],
+          "canonical_smiles": "c1c2c(cc3c1CCCNC3)CC2",
+          "coordinates": [
+            [
+              3.6534341053337775,
+              -0.7289987738623073,
+              0.5722043722891768
+            ],
+            [
+              2.1870773143643247,
+              -0.7284129344621766,
+              0.30906756076839786
+            ],
+            [
+              2.2598379581842227,
+              0.589416486027514,
+              -0.19545832314403835
+            ],
+            [
+              3.7280761524144834,
+              0.6244406546413779,
+              0.054562879246592456
+            ],
+            [
+              1.160953176240455,
+              1.2768052109472707,
+              -0.6593264375561102
+            ],
+            [
+              -0.07936311753447525,
+              0.5783579009263771,
+              -0.6091017825354963
+            ],
+            [
+              -0.15480247847607456,
+              -0.771008535443707,
+              -0.09017677760846682
+            ],
+            [
+              1.0109668621929968,
+              -1.4404228745973358,
+              0.3808585553037938
+            ],
+            [
+              -1.4773018192748866,
+              -1.4985576967639593,
+              -0.0276500890470301
+            ],
+            [
+              -2.4648436347326106,
+              -0.8005608532948694,
+              0.9177396751677627
+            ],
+            [
+              -3.1569603168797733,
+              0.4070455605540451,
+              0.27116773885694784
+            ],
+            [
+              -2.225070803940759,
+              1.5238965956019281,
+              0.057580078325648036
+            ],
+            [
+              -1.3247199828382252,
+              1.2844642292246213,
+              -1.079677013306426
+            ]
+          ],
+          "properties": {}
+        },
+        "parent_branch_id": "B00",
+        "pocket": {
+          "hotspots": [],
+          "metadata": {},
+          "pocket_id": "2tpi"
+        },
+        "schema_version": "1.1",
+        "status": "ACTIVE",
+        "step": 1
+      },
+      "deltas": {},
+      "errors": [],
+      "parent_branch_id": "B00",
+      "proposal_id": "P_B00_0_0011",
+      "schema_version": "1.1",
+      "tool_results": []
+    },
+    "proposal": {
+      "bond_type": 1,
+      "branch_id": "B00",
+      "chemical_action": "fuse_ring",
+      "expected_effects": [],
+      "fragment_atom": 0,
+      "fragment_id": "89",
+      "fragment_ring_atoms": [
+        0,
+        1
+      ],
+      "fragment_smiles": "c1ccc2c(c1)CCCNC2",
+      "metadata": {
+        "architect_step": {
+          "chemical_action": "fuse_ring",
+          "fragment_id": 89,
+          "operation": "FUSE_RING"
+        },
+        "architecture": "architect",
+        "candidate_rank": 11,
+        "model_score": -3.3188886642456055,
+        "selection_calibrated": false,
+        "vocabulary_hash": "ab6d4f1f9c0984dc2ddc1fed46bb7772599249e1cb0930fe42dfbf3a7726a8c4"
+      },
+      "operation": "FUSE_RING",
+      "parent_atom": null,
+      "placement_mode": "TEMPLATE",
+      "proposal_id": "P_B00_0_0011",
+      "replacement_atomic_num": null,
+      "schema_version": "1.1",
+      "secondary_atom": null,
+      "target_hotspot_id": null,
+      "target_ring_atoms": [
+        1,
+        2
+      ]
+    },
+    "scientific_result": false,
+    "trace_schema_version": "1.0"
+  }
+]

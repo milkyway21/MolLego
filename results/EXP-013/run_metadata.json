@@ -1,0 +1,14 @@
+{
+  "completed": true,
+  "cuda_available": true,
+  "cuda_device": "NVIDIA GeForce RTX 5080",
+  "experiment_id": "EXP-013",
+  "finished_at": "2026-08-10T15:44:34.006876+00:00",
+  "git_branch": "main",
+  "git_commit": "84e7277f8ef062d2a7e011feb7b456c30c88b800",
+  "git_dirty": true,
+  "python": "3.12.13 | packaged by Anaconda, Inc. | (main, Jul  9 2026, 14:38:16) [GCC 14.3.0]",
+  "scientific_result": false,
+  "started_at": "2026-08-10T15:44:01.611805+00:00",
+  "torch": "2.11.0+cu128"
+}

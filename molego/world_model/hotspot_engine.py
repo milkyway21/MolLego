@@ -71,11 +71,6 @@ class MultiHotspotExplorationEngine(nn.Module):
         self.top_n = top_n
         self.hidden_dim = hidden_dim
 
-        self.hotspot_scorer = HotspotScorer(hidden_dim)
-        self.fragment_matcher = FragmentMatcher(hidden_dim, num_fragment_types)
-
-        # 热点聚类（用于去重）
-        self.cluster_proj = nn.Linear(hidden_dim, hidden_dim // 4)
 
     def forward(
         self,
@@ -83,14 +78,17 @@ class MultiHotspotExplorationEngine(nn.Module):
         coords: torch.Tensor,           # (B, N, 3)
         interaction_field: InteractionField = None,
         mask: Optional[torch.Tensor] = None,
+        hotspot_logits: Optional[torch.Tensor] = None,
     ) -> dict[str, torch.Tensor]:
         B, N, H = node_features.shape
 
         # 计算每个位点的热点分数
-        scores = self.hotspot_scorer(node_features)  # (B, N)
+        if hotspot_logits is None:
+            raise ValueError("hotspot_logits are required for supervised ranking")
+        scores = hotspot_logits
 
         if mask is not None:
-            scores = scores.masked_fill(~mask, -1e9)
+            scores = scores.masked_fill(~mask, torch.finfo(scores.dtype).min)
 
         # Top-N 选择
         top_scores, top_indices = scores.topk(
@@ -98,12 +96,16 @@ class MultiHotspotExplorationEngine(nn.Module):
         )  # (B, top_n)
 
         # 提取热点特征
-        batch_idx = torch.arange(B).unsqueeze(1).expand_as(top_indices)
+        batch_idx = (
+            torch.arange(B, device=node_features.device)
+            .unsqueeze(1)
+            .expand_as(top_indices)
+        )
         hotspot_features = node_features[batch_idx, top_indices]  # (B, top_n, H)
         hotspot_coords = coords[batch_idx, top_indices]  # (B, top_n, 3)
 
         # 热点嵌入（用于后续聚类和匹配）
-        hotspot_embeddings = self.cluster_proj(hotspot_features)  # (B, top_n, H//4)
+        hotspot_embeddings = hotspot_features
 
         return {
             "hotspot_scores": top_scores,
@@ -137,10 +139,10 @@ class MultiHotspotExplorationEngine(nn.Module):
 
             # 碎片匹配
             if fragment_vocab_features is not None:
-                match_scores = self.fragment_matcher(
-                    features[i].unsqueeze(0), fragment_vocab_features
+                raise RuntimeError(
+                    "Fragment matching belongs to Stage 2 and is not trained "
+                    "by the Stage 1 objective"
                 )
-                anchor["matched_fragments"] = match_scores.squeeze(0)
 
             anchors.append(anchor)
 

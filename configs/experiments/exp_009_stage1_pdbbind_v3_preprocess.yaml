@@ -1,0 +1,16 @@
+experiment_id: EXP-009
+seed: 42
+data:
+  source: data/raw/pdbbind
+  version: PDBbind-v2020R1-reprocessed-2024
+  expected_index_entries: 19037
+  pocket_selection: pocket2mol_residue10
+  pocket_cutoff: 10.0
+  max_pocket_atoms: 2048
+  query_radius: 6.0
+  grid_spacing: 1.0
+  max_query_points: 2048
+  shard_size: 128
+output:
+  processed_dir: data/processed/pdbbind_stage1_v3
+  run_dir: results/EXP-009

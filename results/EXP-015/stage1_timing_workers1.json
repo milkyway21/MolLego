@@ -1,0 +1,226 @@
+{
+  "completed": true,
+  "timestamp": "2026-08-11T00:56:42",
+  "exp_id": "EXP-015",
+  "scientific_result": false,
+  "purpose": "engineering wall-time estimate from randomly initialized Stage 1",
+  "data_dir": "data/processed/PD9E98~1",
+  "dataset": {
+    "train_samples": 14471,
+    "validation_samples": 1852,
+    "train_batches_per_epoch": 5639,
+    "validation_batches_per_epoch": 692
+  },
+  "configuration": {
+    "epochs": 50,
+    "precision": "bf16-mixed",
+    "autocast_dtype": "torch.bfloat16",
+    "num_workers": 1,
+    "train_steps_measured": 30,
+    "validation_steps_measured": 10,
+    "warmup_steps": 5,
+    "model_parameters": 20338773,
+    "max_batch_samples": 4,
+    "max_batch_atoms": 2048,
+    "max_batch_queries": 8192
+  },
+  "timing_seconds": {
+    "train_data_mean": 0.00046188200000187864,
+    "train_compute_mean": 0.07329218110000965,
+    "train_end_to_end_mean": 0.07375406310001154,
+    "train_end_to_end_p10": 0.06067514400001528,
+    "train_end_to_end_p90": 0.08064280300004611,
+    "validation_data_mean": 0.20297964550001096,
+    "validation_compute_mean": 0.03511650880001298,
+    "validation_end_to_end_mean": 0.23809615430002395,
+    "train_data_only_epoch": {
+      "seconds": 201.16125932900002,
+      "batches": 5639,
+      "samples": 14471
+    },
+    "validation_data_only_epoch": {
+      "seconds": 111.577157134,
+      "batches": 692,
+      "samples": 1852
+    },
+    "train_compute_only_epoch": 413.2946092229544,
+    "validation_compute_only_epoch": 24.30062408960898
+  },
+  "estimate": {
+    "seconds_per_epoch": 581.2372372116066,
+    "total_seconds": 29061.86186058033,
+    "total_hours": 8.072739405716758,
+    "overlap_lower_bound_hours": 7.289885643846588,
+    "serialized_upper_bound_hours": 10.42130069132727,
+    "planning_range_hours": [
+      7.289885643846588,
+      11.463430760459996
+    ],
+    "scope": "50 epochs including validation; upper planning range adds 10% to the serialized bound for checkpoint I/O and runtime variation"
+  },
+  "observed": {
+    "train_loss_min": 0.45739108324050903,
+    "train_loss_max": 3.1708478927612305,
+    "validation_loss_min": 0.5730378031730652,
+    "validation_loss_max": 0.7942095994949341,
+    "train_batch_shapes": [
+      {
+        "samples": 2,
+        "padded_atoms": 696,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 644,
+        "padded_queries": 2015
+      },
+      {
+        "samples": 2,
+        "padded_atoms": 739,
+        "padded_queries": 1936
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 592,
+        "padded_queries": 1887
+      },
+      {
+        "samples": 2,
+        "padded_atoms": 750,
+        "padded_queries": 1627
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 669,
+        "padded_queries": 1550
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 682,
+        "padded_queries": 1611
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 590,
+        "padded_queries": 1712
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 644,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 661,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 556,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 666,
+        "padded_queries": 1352
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 614,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 566,
+        "padded_queries": 1972
+      },
+      {
+        "samples": 2,
+        "padded_atoms": 532,
+        "padded_queries": 1504
+      },
+      {
+        "samples": 2,
+        "padded_atoms": 732,
+        "padded_queries": 1909
+      },
+      {
+        "samples": 2,
+        "padded_atoms": 751,
+        "padded_queries": 1932
+      },
+      {
+        "samples": 2,
+        "padded_atoms": 674,
+        "padded_queries": 1975
+      },
+      {
+        "samples": 2,
+        "padded_atoms": 700,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 601,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 605,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 538,
+        "padded_queries": 1707
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 587,
+        "padded_queries": 1644
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 676,
+        "padded_queries": 1632
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 598,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 650,
+        "padded_queries": 1212
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 606,
+        "padded_queries": 1551
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 566,
+        "padded_queries": 1879
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 494,
+        "padded_queries": 2048
+      },
+      {
+        "samples": 3,
+        "padded_atoms": 571,
+        "padded_queries": 2048
+      }
+    ],
+    "peak_cuda_memory_allocated_bytes": 3689888256,
+    "peak_cuda_memory_reserved_bytes": 9279897600
+  },
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 5080",
+    "torch": "2.11.0+cu128",
+    "cuda_runtime": "12.8"
+  }
+}

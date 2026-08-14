@@ -1,0 +1,11 @@
+name: openai_compatible
+base_url: https://api.openai.com/v1
+model: null
+api_key_env: OPENAI_API_KEY
+allow_chat_fallback: true
+timeout_seconds: 30.0
+max_retries: 1
+max_history: 50
+max_request_bytes: 4000000
+max_response_bytes: 4000000
+store: false

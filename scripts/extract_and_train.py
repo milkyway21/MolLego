@@ -22,8 +22,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).parent.parent
-RAW_DIR = PROJECT_ROOT / "data" / "pdbbind" / "raw"
-DATA_DIR = PROJECT_ROOT / "data" / "pdbbind"
+RAW_DIR = PROJECT_ROOT / "data" / "raw" / "pdbbind"
+DATA_DIR = PROJECT_ROOT / "data" / "raw" / "pdbbind"
 
 
 def extract_refined_set():

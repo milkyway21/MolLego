@@ -42,6 +42,7 @@ class InferencePipeline:
         vinadock: Optional[VinaDockEngine] = None,
         device: str = "cuda",
         max_expand_candidates: int = 5,
+        refiner_checkpoint_validated: bool = False,
     ):
         self.world_model = world_model.to(device)
         self.planner = planner.to(device)
@@ -54,6 +55,7 @@ class InferencePipeline:
         self.vinadock = vinadock
         self.device = device
         self.max_expand_candidates = max_expand_candidates
+        self.refiner_checkpoint_validated = refiner_checkpoint_validated
 
     @torch.no_grad()
     def run(
@@ -99,11 +101,18 @@ class InferencePipeline:
         # 根据热点类型选择起始碎片
         # 从世界模型输出中获取热点信息
         hotspot_type_val = 0
-        if wm_output.get("hotspot_scores") is not None:
+        if wm_output.get("interaction_logits") is not None:
             # 从 hotspot_scores (B, N, 4) 取第一个样本、第一个热点的类型
-            hotspot_scores = wm_output["hotspot_scores"][0]  # (N, 4)
-            if hotspot_scores.shape[0] > 0:
-                hotspot_type_val = hotspot_scores[0].argmax().item()
+            interaction_logits = wm_output["interaction_logits"][0]
+            if interaction_logits.shape[0] > 0:
+                interaction_channel = interaction_logits[0].argmax().item()
+                # FragmentVocabulary retains the legacy starter IDs:
+                # 1=donor, 2=acceptor, 3=hydrophobic.
+                hotspot_type_val = {
+                    0: 1,
+                    1: 2,
+                    2: 3,
+                }.get(interaction_channel, 0)
 
         # 使用词汇库选择热点对应的起始碎片
         from ..planner.fragment_vocab import FragmentVocabulary
@@ -128,7 +137,11 @@ class InferencePipeline:
         # Step 3: Diffusion 精修 + 校验 + 评分
         refined_states = []
         for state in states[:num_molecules]:
-            if state.atom_positions is not None and state.atom_positions.shape[0] > 0:
+            if (
+                self.refiner_checkpoint_validated
+                and state.atom_positions is not None
+                and state.atom_positions.shape[0] > 0
+            ):
                 n_atoms = state.atom_positions.shape[0]
                 feat_dim = self.refiner.hidden_dim
 
@@ -148,6 +161,14 @@ class InferencePipeline:
                     coords_tensor,
                 )
                 state.atom_positions = refiner_out["refined_coords"][0]
+            elif state.atom_positions is not None and state.atom_positions.shape[0] > 0:
+                state.generation_history.append(
+                    {
+                        "stage": "legacy_diffusion_refiner",
+                        "status": "skipped",
+                        "reason": "checkpoint_not_validated",
+                    }
+                )
 
             # Step 4: 约束校验
             result = self.validator.validate(state)

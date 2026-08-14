@@ -29,6 +29,7 @@ __all__ = [
     "TreeSearchEngine",
     "MoLegoTrainer",
     "InferencePipeline",
+    "AutoregressiveDesignPipeline",
 ]
 
 # (子模块相对路径, 属性名)
@@ -52,6 +53,9 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "TreeSearchEngine": (".search.tree_search", "TreeSearchEngine"),
     "MoLegoTrainer": (".training.trainer", "MoLegoTrainer"),
     "InferencePipeline": (".inference.pipeline", "InferencePipeline"),
+    "AutoregressiveDesignPipeline": (
+        ".inference.design_pipeline", "AutoregressiveDesignPipeline"
+    ),
 }
 
 

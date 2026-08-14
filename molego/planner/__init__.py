@@ -13,6 +13,19 @@ __all__ = [
     "InteractionPlanningController",
     "MolecularPlanner",
     "MolecularGraphEncoder",
+    "APIPlannerBackend",
+    "LocalARPlannerBackend",
+    "MolecularPlannerBackend",
+    "ScriptedPlannerBackend",
+    "OpenAICompatibleTransport",
+    "PocketPromptV1",
+    "TamGenActionGenerator",
+    "load_tamgen_checkpoint",
+    "ArchitectPlanner",
+    "ArchitectPlannerBackend",
+    "ArchitectVocabulary",
+    "Stage2ModelBundle",
+    "build_stage2_model",
 ]
 
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
@@ -22,6 +35,19 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "InteractionPlanningController": (".planner_controller", "InteractionPlanningController"),
     "MolecularPlanner": (".molecular_planner", "MolecularPlanner"),
     "MolecularGraphEncoder": (".graph_encoder", "MolecularGraphEncoder"),
+    "APIPlannerBackend": (".backends", "APIPlannerBackend"),
+    "LocalARPlannerBackend": (".backends", "LocalARPlannerBackend"),
+    "MolecularPlannerBackend": (".backends", "MolecularPlannerBackend"),
+    "ScriptedPlannerBackend": (".backends", "ScriptedPlannerBackend"),
+    "OpenAICompatibleTransport": (".openai_transport", "OpenAICompatibleTransport"),
+    "PocketPromptV1": (".openai_transport", "PocketPromptV1"),
+    "TamGenActionGenerator": (".tamgen_ar", "TamGenActionGenerator"),
+    "load_tamgen_checkpoint": (".tamgen_ar", "load_tamgen_checkpoint"),
+    "ArchitectPlanner": (".architect", "ArchitectPlanner"),
+    "ArchitectPlannerBackend": (".architect_backend", "ArchitectPlannerBackend"),
+    "ArchitectVocabulary": (".architect_vocab", "ArchitectVocabulary"),
+    "Stage2ModelBundle": (".factory", "Stage2ModelBundle"),
+    "build_stage2_model": (".factory", "build_stage2_model"),
 }
 
 

@@ -1,0 +1,27 @@
+# Data configuration
+raw_dir: data/raw/pdbbind
+pdbbind_dir: data/raw/pdbbind
+crossdocked_dir: data/raw/crossdocked
+pocket_cutoff: 10.0
+pocket_selection: pocket2mol_residue10
+# Deprecated crop limit retained as null for compatibility. Complete selected
+# residues must never be truncated atom-by-atom.
+max_atoms: null
+max_pocket_atoms: 2048
+grid_spacing: 1.0
+query_radius: 6.0
+max_query_points: 2048
+# Windows/WSL 8.3-safe alias for the materialized v3 dataset. It resolves to
+# the same directory as the long name used in the EXP-009/010 records.
+processed_stage1_dir: data/processed/PD9E98~1
+# Optional validated `glide-xp-v1` Parquet package. Null preserves the
+# geometry-only PDBbind baseline and does not require a Parquet engine.
+glide_xp_package: null
+glide_xp_mapping_radius_A: 1.25
+glide_xp_require_coverage: false
+preprocess_shard_size: 128
+max_samples: null
+num_workers: 4
+max_batch_samples: 4
+max_batch_atoms: 2048
+max_batch_queries: 8192

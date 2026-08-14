@@ -1,0 +1,145 @@
+{
+  "timestamp": "2026-08-10T21:13:42",
+  "use_mock": true,
+  "exp_id": "EXP-003",
+  "dataset_ok": true,
+  "sample_shapes": {
+    "sample_id": "<class 'str'>",
+    "atom_types": [
+      62
+    ],
+    "coords": [
+      62,
+      3
+    ],
+    "features": [
+      62,
+      6
+    ],
+    "hotspot_labels": [
+      62
+    ],
+    "interaction_type_labels": [
+      62,
+      7
+    ],
+    "interaction_labels": [
+      62,
+      7
+    ],
+    "intensity_labels": [
+      62
+    ],
+    "annotation_confidence": [
+      62
+    ],
+    "residue_indices": [
+      62
+    ],
+    "residue_metadata": "<class 'list'>",
+    "atom_metadata": "<class 'list'>",
+    "interaction_pairs": "<class 'list'>",
+    "query_coords": [
+      62,
+      3
+    ],
+    "query_features": [
+      62,
+      1
+    ],
+    "query_occupancy_labels": [
+      62
+    ],
+    "query_interaction_labels": [
+      62,
+      10
+    ],
+    "query_boundary_mask": [
+      62
+    ]
+  },
+  "getitem_ok": true,
+  "batch_shapes": {
+    "sample_id": "<class 'list'>",
+    "atom_types": [
+      4,
+      62
+    ],
+    "coords": [
+      4,
+      62,
+      3
+    ],
+    "features": [
+      4,
+      62,
+      6
+    ],
+    "mask": [
+      4,
+      62
+    ],
+    "hotspot_labels": [
+      4,
+      62
+    ],
+    "interaction_type_labels": [
+      4,
+      62,
+      7
+    ],
+    "interaction_labels": [
+      4,
+      62,
+      7
+    ],
+    "intensity_labels": [
+      4,
+      62
+    ],
+    "annotation_confidence": [
+      4,
+      62
+    ],
+    "residue_indices": [
+      4,
+      62
+    ],
+    "residue_metadata": "<class 'list'>",
+    "atom_metadata": "<class 'list'>",
+    "interaction_pairs": "<class 'list'>",
+    "query_coords": [
+      4,
+      62,
+      3
+    ],
+    "query_features": [
+      4,
+      62,
+      1
+    ],
+    "query_mask": [
+      4,
+      62
+    ],
+    "query_occupancy_labels": [
+      4,
+      62
+    ],
+    "query_interaction_labels": [
+      4,
+      62,
+      10
+    ],
+    "query_boundary_mask": [
+      4,
+      62
+    ]
+  },
+  "collate_ok": true,
+  "train_ok": true,
+  "train_losses": [
+    2.7213959217071535
+  ],
+  "train_time_sec": 2.23
+}

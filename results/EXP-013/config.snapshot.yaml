@@ -1,0 +1,52 @@
+experiment_id: EXP-013
+seed: 42
+official_checkpoint: data/external/tamgen/official/checkpoints/crossdocked_model/checkpoint_best.pt
+data:
+  root: data/raw/pdbbind
+  pocket_cutoff: 10.0
+  max_pocket_atoms: 512
+  max_query_points: 512
+  scan_samples: 16
+stage1_model:
+  num_atom_types: 100
+  hidden_dim: 64
+  num_layers: 1
+  num_heads: 4
+  top_n_hotspots: 8
+  num_fragment_types: 50
+  max_atoms: 512
+  max_neighbors: 32
+  neighbor_radius: 8.0
+architect:
+  stage1_dim: 64
+  memory_dim: 256
+  decoder_dim: 768
+  num_layers: 12
+  num_heads: 12
+  ffn_dim: 3072
+  dropout: 0.0
+  num_hotspot_types: 8
+  max_sequence_length: 16
+  replacement_atomic_nums:
+  - 6
+  - 7
+  - 8
+  - 9
+  - 15
+  - 16
+  - 17
+  - 35
+  - 53
+  fragment_top_k: 12
+  candidate_pool_size: 512
+training:
+  learning_rate: 0.0001
+  weight_decay: 0.01
+  gradient_clip: 1.0
+  allow_untrained_stage1: true
+  scientific_supervision: false
+generation:
+  num_proposals: 12
+  max_keep: 2
+  temperature: 1.0
+  top_p: 1.0

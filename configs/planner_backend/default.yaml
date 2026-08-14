@@ -1,0 +1,10 @@
+# No commercial provider is enabled by default. API clients are injected at runtime.
+name: local_ar
+max_keep: 2
+temperature: 1.0
+top_p: 0.9
+api:
+  enabled: false
+  max_retries: 1
+  max_history: 50
+  max_response_chars: 1000000

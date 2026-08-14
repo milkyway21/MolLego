@@ -16,8 +16,8 @@ class HotspotType(str, Enum):
     HYDROPHOBIC = "hydrophobic"
     PI_STACKING = "pi_stacking"
     IONIC = "ionic"
-    HALOGEN = "halogen"
-    METAL = "metal"
+    CATION_PI = "cation_pi"
+    METAL_OR_HALOGEN = "metal_or_halogen"
 
 
 @dataclass

@@ -1,0 +1,10 @@
+{
+  "started_at": "2026-08-10T23:26:51",
+  "finished_at": "2026-08-10T23:26:51",
+  "exp_id": "EXP-010",
+  "completed": false,
+  "elapsed_sec": 0.23396370000000388,
+  "output_dir": "/mnt/d/MolLego/data/processed/PD9E98~1",
+  "error_type": "FileNotFoundError",
+  "error": "No PDBbind index file found below data/raw/pdbind. Expected one of [None, 'INDEX_refined_set.2020', 'INDEX_general_PL_data.2020', 'INDEX_refined_data.2020', 'INDEX_general_set.2020', 'INDEX_general_PL.2020', 'INDEX_general_PL.2020R1.lst']"
+}

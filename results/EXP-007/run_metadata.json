@@ -1,0 +1,7 @@
+{
+  "command": "python scripts/run_tamgen_weight_smoke.py --exp-id EXP-007",
+  "config": "configs/experiments/exp_007_tamgen_official_weight_smoke.yaml",
+  "experiment_id": "EXP-007",
+  "output": "results/EXP-007/smoke_tamgen_weights.json",
+  "status": "completed"
+}

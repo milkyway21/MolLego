@@ -39,6 +39,19 @@ class TestValenceChecker:
         assert len(violations) == 0  # C=2, N=2, O=2
 
 
+class TestActionMask:
+    def test_invalid_state_allows_only_terminate(self):
+        engine = GeometryEnergyConstraintEngine()
+        logits = torch.arange(14, dtype=torch.float32).unsqueeze(0)
+
+        masked = engine.mask_invalid_actions(
+            logits, current_state_valid=False, energy_ok=True
+        )
+
+        assert torch.isneginf(masked[0, :-1]).all()
+        assert masked[0, -1] == logits[0, -1]
+
+
 class TestBondLengthChecker:
     def test_normal_bond(self):
         coords = torch.tensor([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0]])

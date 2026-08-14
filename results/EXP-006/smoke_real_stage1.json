@@ -1,0 +1,106 @@
+{
+  "timestamp": "2026-08-10T21:25:56",
+  "exp_id": "EXP-006",
+  "max_samples": 4,
+  "structure_ok": true,
+  "preprocess_ok": true,
+  "forward_ok": true,
+  "structure": {
+    "data_dir": "/mnt/d/MolLego/data/raw/pdbbind",
+    "index_file": "/mnt/d/MolLego/data/raw/pdbbind/index/index/INDEX_general_PL.2020R1.lst",
+    "index_entries": 19037,
+    "protein_files": 19037,
+    "complete_complexes": 19037
+  },
+  "preprocess_summary": {
+    "schema_version": "stage1-cavity-v2",
+    "source_root": "/mnt/d/MolLego/data/raw/pdbbind",
+    "indexed_samples": 4,
+    "valid_samples": 4,
+    "excluded_samples": 0,
+    "shards": 1
+  },
+  "loss": 3.7765936851501465,
+  "loss_components": {
+    "hotspot": 1.8292568922042847,
+    "intensity": 0.2102106362581253,
+    "interaction": 0.6850286722183228,
+    "query_occupancy": 0.20271027088165283,
+    "query_anchor": 0.6517844200134277,
+    "query_interaction": 0.6286003589630127
+  },
+  "batch_shapes": {
+    "atom_types": [
+      2,
+      256
+    ],
+    "coords": [
+      2,
+      256,
+      3
+    ],
+    "features": [
+      2,
+      256,
+      6
+    ],
+    "mask": [
+      2,
+      256
+    ],
+    "hotspot_labels": [
+      2,
+      256
+    ],
+    "interaction_type_labels": [
+      2,
+      256,
+      7
+    ],
+    "interaction_labels": [
+      2,
+      256,
+      7
+    ],
+    "intensity_labels": [
+      2,
+      256
+    ],
+    "annotation_confidence": [
+      2,
+      256
+    ],
+    "residue_indices": [
+      2,
+      256
+    ],
+    "query_coords": [
+      2,
+      512,
+      3
+    ],
+    "query_features": [
+      2,
+      512,
+      1
+    ],
+    "query_mask": [
+      2,
+      512
+    ],
+    "query_occupancy_labels": [
+      2,
+      512
+    ],
+    "query_interaction_labels": [
+      2,
+      512,
+      10
+    ],
+    "query_boundary_mask": [
+      2,
+      512
+    ]
+  },
+  "device": "cuda"
+}

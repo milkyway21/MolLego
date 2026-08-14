@@ -35,6 +35,13 @@ from .logging_utils import (
     Timer,
     log_model_summary,
 )
+from .paths import (
+    project_root,
+    resolve_run_dir,
+    resolve_checkpoint_dir,
+    resolve_log_dir,
+    default_data_dir,
+)
 
 __all__ = [
     # geometry
@@ -50,4 +57,7 @@ __all__ = [
     "masked_mean", "masked_max", "batched_index_select", "scatter_mean",
     # logging_utils
     "get_logger", "Timer", "log_model_summary",
+    # paths
+    "project_root", "resolve_run_dir", "resolve_checkpoint_dir",
+    "resolve_log_dir", "default_data_dir",
 ]

@@ -1,0 +1,40 @@
+{
+  "started_at": "2026-08-10T23:34:38",
+  "finished_at": "2026-08-11T00:05:03",
+  "exp_id": "EXP-010",
+  "completed": true,
+  "elapsed_sec": 1824.560462686,
+  "output_dir": "/mnt/d/MolLego/data/processed/PD9E98~1",
+  "processed_bytes": 4325782703,
+  "summary": {
+    "schema_version": "stage1-cavity-v3-pocket2mol10",
+    "source_root": "/mnt/d/MolLego/data/raw/PDBBIND",
+    "indexed_samples": 17889,
+    "valid_samples": 17884,
+    "excluded_samples": 5,
+    "shards": 140,
+    "pocket_statistics": {
+      "atom_count": {
+        "min": 59,
+        "max": 1410,
+        "mean": 551.04031536569,
+        "median": 545.0
+      },
+      "residue_count": {
+        "min": 7,
+        "max": 178,
+        "mean": 69.46432565421605,
+        "median": 69.0
+      },
+      "query_count": {
+        "min": 213,
+        "max": 2048,
+        "mean": 1548.6974390516664,
+        "median": 1627.0
+      }
+    },
+    "exclusion_reasons": {
+      "ValueError": 5
+    }
+  }
+}

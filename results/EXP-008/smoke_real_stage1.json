@@ -1,0 +1,127 @@
+{
+  "timestamp": "2026-08-10T22:41:43",
+  "exp_id": "EXP-008",
+  "max_samples": 4,
+  "structure_ok": true,
+  "preprocess_ok": true,
+  "forward_ok": true,
+  "structure": {
+    "data_dir": "/mnt/d/MolLego/data/raw/pdbbind",
+    "index_file": "/mnt/d/MolLego/data/raw/pdbbind/index/index/INDEX_general_PL.2020R1.lst",
+    "index_entries": 19037,
+    "protein_files": 19037,
+    "complete_complexes": 19037
+  },
+  "preprocess_summary": {
+    "schema_version": "stage1-cavity-v3-pocket2mol10",
+    "source_root": "/mnt/d/MolLego/data/raw/pdbbind",
+    "indexed_samples": 4,
+    "valid_samples": 4,
+    "excluded_samples": 0,
+    "shards": 1,
+    "pocket_statistics": {
+      "atom_count": {
+        "min": 392,
+        "max": 487,
+        "mean": 433.75,
+        "median": 428.0
+      },
+      "residue_count": {
+        "min": 49,
+        "max": 65,
+        "mean": 57.75,
+        "median": 58.5
+      },
+      "query_count": {
+        "min": 512,
+        "max": 512,
+        "mean": 512.0,
+        "median": 512.0
+      }
+    },
+    "exclusion_reasons": {}
+  },
+  "loss": 3.1053929328918457,
+  "loss_components": {
+    "hotspot": 1.0034120082855225,
+    "intensity": 0.2969873249530792,
+    "interaction": 0.7193111777305603,
+    "query_occupancy": 0.25005900859832764,
+    "query_anchor": 0.6360428333282471,
+    "query_interaction": 0.6660958528518677
+  },
+  "batch_shapes": {
+    "atom_types": [
+      2,
+      446
+    ],
+    "coords": [
+      2,
+      446,
+      3
+    ],
+    "features": [
+      2,
+      446,
+      6
+    ],
+    "mask": [
+      2,
+      446
+    ],
+    "hotspot_labels": [
+      2,
+      446
+    ],
+    "interaction_type_labels": [
+      2,
+      446,
+      7
+    ],
+    "interaction_labels": [
+      2,
+      446,
+      7
+    ],
+    "intensity_labels": [
+      2,
+      446
+    ],
+    "annotation_confidence": [
+      2,
+      446
+    ],
+    "residue_indices": [
+      2,
+      446
+    ],
+    "query_coords": [
+      2,
+      512,
+      3
+    ],
+    "query_features": [
+      2,
+      512,
+      1
+    ],
+    "query_mask": [
+      2,
+      512
+    ],
+    "query_occupancy_labels": [
+      2,
+      512
+    ],
+    "query_interaction_labels": [
+      2,
+      512,
+      10
+    ],
+    "query_boundary_mask": [
+      2,
+      512
+    ]
+  },
+  "device": "cuda"
+}

@@ -1,0 +1,17 @@
+experiment_id: EXP-015
+seed: 42
+data:
+  processed_dir: data/processed/PD9E98~1
+  train_samples: 14471
+  validation_samples: 1852
+benchmark:
+  warmup_steps: 5
+  train_steps: 30
+  validation_steps: 10
+  num_workers_primary: 4
+  num_workers_comparator: 1
+  precision: bf16-mixed
+  scientific_result: false
+output:
+  run_dir: results/EXP-015
+  evidence: results/EXP-015/stage1_timing.json

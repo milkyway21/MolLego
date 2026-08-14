@@ -43,15 +43,29 @@ htmlcov/
 .tox/
 .nox/
 
-# ML artifacts (large files — download separately)
-checkpoints/
-data/
+# Data payloads (keep README and .gitkeep)
+data/raw/**
+!data/raw/.gitkeep
+data/interim/**
+!data/interim/.gitkeep
+data/processed/**
+!data/processed/.gitkeep
+data/external/**
+!data/external/.gitkeep
+
+# ML artifacts (large)
 wandb/
 runs/
 *.pt
 *.pth
 *.ckpt
 *.safetensors
+results/**/checkpoints/**
+!results/**/checkpoints/.gitkeep
+results/local_dev/logs/**
+!results/local_dev/logs/.gitkeep
+checkpoints/
+logs/
 
 # Secrets & local config
 .env

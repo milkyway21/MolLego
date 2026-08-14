@@ -1,0 +1,14 @@
+{
+  "command": "python scripts/run_stage4_smoke.py --exp-id EXP-012",
+  "config": "configs/experiments/exp_012_stage4_structure_refinement_smoke.yaml",
+  "environment": {
+    "cuda_available": true,
+    "git_commit": "84e7277f8ef062d2a7e011feb7b456c30c88b800",
+    "python": "3.12.13",
+    "rdkit": "2026.03.4",
+    "torch": "2.11.0+cu128",
+    "uncommitted_changes": true
+  },
+  "experiment_id": "EXP-012",
+  "status": "completed"
+}

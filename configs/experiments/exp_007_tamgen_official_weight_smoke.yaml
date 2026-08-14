@@ -1,0 +1,30 @@
+experiment_id: EXP-007
+seed: 42
+source:
+  repository: https://github.com/microsoft/TamGen
+  zenodo_record: https://zenodo.org/records/13751391
+artifacts:
+  root: data/external/tamgen
+  checkpoints_archive:
+    filename: checkpoints.zip
+    bytes: 2452735481
+    md5: 5815d681256eabaf62fb3df0ef3dfb0e
+  gpt_archive:
+    filename: gpt_model.zip
+    bytes: 824353848
+    md5: 17e7182c88be61d671c6b88423534586
+inspection:
+  weights_only: true
+  map_location: cpu
+  install_fairseq: false
+model:
+  stage1_dim: 512
+  memory_dim: 256
+  decoder_dim: 768
+  vocab_size: 200
+  num_layers: 12
+  num_heads: 12
+  ffn_dim: 3072
+  dropout: 0.1
+  max_atoms: 30
+output_dir: results/EXP-007

@@ -1,0 +1,16 @@
+name: architect
+official_checkpoint_path: data/external/tamgen/official/checkpoints/crossdocked_model/checkpoint_best.pt
+checkpoint_strict: true
+model:
+  stage1_dim: 512
+  memory_dim: 256
+  decoder_dim: 768
+  num_layers: 12
+  num_heads: 12
+  ffn_dim: 3072
+  dropout: 0.1
+  num_hotspot_types: 8
+  max_sequence_length: 128
+  replacement_atomic_nums: [6, 7, 8, 9, 15, 16, 17, 35, 53]
+  fragment_top_k: 12
+  candidate_pool_size: 512

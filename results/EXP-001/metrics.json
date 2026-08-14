@@ -1,0 +1,16 @@
+{
+  "experiment_id": "EXP-001",
+  "simulated": false,
+  "training_run": false,
+  "metrics": {
+    "cuda_available": true,
+    "tensor_ok": true,
+    "import_ok": true,
+    "torch_version": "2.11.0+cu128",
+    "device_name": "NVIDIA GeForce RTX 5080",
+    "device_capability": [12, 0],
+    "rdkit_version": "2026.03.4"
+  },
+  "scientific_performance_metrics": null,
+  "disclaimer": "Environment smoke only. No Validity, Uniqueness, docking, or loss values. Do not cite as model results."
+}

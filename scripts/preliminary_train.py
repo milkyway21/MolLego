@@ -64,6 +64,7 @@ print('\n[2/6] Building vocabulary and fragment sequences...')
 from molego.planner.fragment_vocab import FragmentVocabulary
 from molego.planner.fragment_database import build_comprehensive_vocab
 from molego.data.dataset import PseudoTrajectoryBuilder
+from molego.data.interaction_annotations import INTERACTION_TYPES, NUM_INTERACTION_TYPES
 
 vocab = FragmentVocabulary()
 build_comprehensive_vocab(vocab, generate_conformers=False)
@@ -97,14 +98,17 @@ for i, smi in enumerate(mol_list):
     features[:, 3] = (features[:, 3] > 0.5).float()
     features[:, 1] = torch.rand(n_pocket)
 
-    hotspot_labels = torch.zeros(n_pocket, dtype=torch.long)
-    hotspot_labels[features[:, 2] > 0.5] = 1
-    hotspot_labels[features[:, 3] > 0.5] = 2
-    hotspot_labels[(features[:, 1] > 0.5) & (features[:, 2] == 0) & (features[:, 3] == 0)] = 3
+    interaction_labels = torch.zeros(n_pocket, NUM_INTERACTION_TYPES)
+    interaction_labels[:, INTERACTION_TYPES.index('hbond_donor')] = (features[:, 2] > 0.5).float()
+    interaction_labels[:, INTERACTION_TYPES.index('hbond_acceptor')] = (features[:, 3] > 0.5).float()
+    interaction_labels[:, INTERACTION_TYPES.index('hydrophobic')] = (features[:, 1] > 0.5).float()
+    hotspot_labels = (interaction_labels.sum(dim=-1) > 0).float()
 
     s1_samples.append({
         'atom_types': atom_types, 'coords': coords, 'features': features,
-        'hotspot_labels': hotspot_labels, 'intensity_labels': torch.rand(n_pocket),
+        'hotspot_labels': hotspot_labels,
+        'interaction_type_labels': interaction_labels,
+        'intensity_labels': hotspot_labels * torch.rand(n_pocket),
     })
     s2_samples.append({
         'atom_types': atom_types, 'coords': coords, 'features': features,
@@ -130,7 +134,8 @@ def collate_s1(batch):
     coords = torch.zeros(B, max_n, 3)
     features = torch.zeros(B, max_n, 6)
     mask = torch.zeros(B, max_n, dtype=torch.bool)
-    hotspot_labels = torch.zeros(B, max_n, dtype=torch.long)
+    hotspot_labels = torch.zeros(B, max_n)
+    interaction_labels = torch.zeros(B, max_n, NUM_INTERACTION_TYPES)
     intensity_labels = torch.zeros(B, max_n)
     for i, s in enumerate(batch):
         n = s['atom_types'].shape[0]
@@ -139,10 +144,13 @@ def collate_s1(batch):
         features[i, :n] = s['features']
         mask[i, :n] = True
         hotspot_labels[i, :n] = s['hotspot_labels']
+        interaction_labels[i, :n] = s['interaction_type_labels']
         intensity_labels[i, :n] = s['intensity_labels']
     return {
         'atom_types': atom_types, 'coords': coords, 'features': features,
-        'mask': mask, 'hotspot_labels': hotspot_labels, 'intensity_labels': intensity_labels,
+        'mask': mask, 'hotspot_labels': hotspot_labels,
+        'interaction_type_labels': interaction_labels,
+        'intensity_labels': intensity_labels,
     }
 
 s1_ds = Stage1Dataset(s1_samples)
@@ -173,7 +181,8 @@ affinity = SurrogateAffinityPredictor(hidden_dim=128, num_gnn_layers=2)
 total_params = sum(p.numel() for p in wm.parameters()) + sum(p.numel() for p in planner.parameters())
 print(f'  WM: {sum(p.numel() for p in wm.parameters()):,}, Planner: {sum(p.numel() for p in planner.parameters()):,}')
 
-output_dir = 'checkpoints/preliminary'
+from molego.utils.paths import resolve_checkpoint_dir
+output_dir = str(resolve_checkpoint_dir(None) / 'preliminary')
 os.makedirs(output_dir, exist_ok=True)
 
 trainer = MoLegoTrainer(

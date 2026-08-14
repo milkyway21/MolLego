@@ -266,6 +266,7 @@ class LanguageGuidedFragmentGenerator(nn.Module):
         num_layers: int = 6,
         num_heads: int = 8,
         max_atoms: int = 30,
+        num_hotspot_types: int = 4,
     ):
         super().__init__()
         self.hidden_dim = hidden_dim
@@ -299,8 +300,8 @@ class LanguageGuidedFragmentGenerator(nn.Module):
         # 条件投影（将 3 维条件向量投影到 hidden_dim）
         self.cond_proj = nn.Linear(3, hidden_dim)
 
-        # 热点类型嵌入（4 种类型：none=0, donor=1, acceptor=2, hydrophobic=3）
-        self.hotspot_type_embedding = nn.Embedding(4, hidden_dim)
+        # 热点类型数量由配置决定；旧模型默认 4，Stage-1 完整协议使用 8。
+        self.hotspot_type_embedding = nn.Embedding(num_hotspot_types, hidden_dim)
 
         # 温度参数
         self.temperature = nn.Parameter(torch.ones(1))
@@ -364,7 +365,7 @@ class LanguageGuidedFragmentGenerator(nn.Module):
         if random_temperature != 1.0:
             fragment_logits = fragment_logits / random_temperature
 
-        return {
+        result = {
             "action_logits": action_logits,
             "fragment_logits": fragment_logits,
             "attachment_site_logits": site_logits,
@@ -373,6 +374,15 @@ class LanguageGuidedFragmentGenerator(nn.Module):
             "interaction_improvement_score": interaction_improvement,
             "decoded_features": decoded,
         }
+        # Stable training aliases. Keep the original inference keys for
+        # backward compatibility while exposing the names used by Trainer.
+        result["geometry_pred"] = result["predicted_coords"]
+        result["torsion_pred"] = result["torsion_predictions"]
+        result["energy_pred"] = result["predicted_conf_energy"]
+        result["interaction_improvement_pred"] = result[
+            "interaction_improvement_score"
+        ]
+        return result
 
     @torch.no_grad()
     def generate_step(
@@ -403,7 +413,7 @@ class LanguageGuidedFragmentGenerator(nn.Module):
         )
 
         # Top-p / Top-k 采样碎片
-        frag_logits = out["fragment_logits"][0] / temperature
+        frag_logits = out["fragment_logits"][0, -1] / temperature
         probs = F.softmax(frag_logits, dim=-1)
 
         sorted_probs, sorted_idx = probs.sort(descending=True)

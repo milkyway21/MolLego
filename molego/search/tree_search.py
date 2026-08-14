@@ -112,12 +112,12 @@ class TreeSearchEngine:
             # 保留高分状态
             for score, state in candidates[:self.beam_width]:
                 if state.step_count >= 3:
-                    best_states.append(state)
+                    best_states.append(state.clone())
 
         # 将最终 beam 中的状态也加入候选
         for state in beam:
             if state.is_valid and state.step_count > 0:
-                best_states.append(state)
+                best_states.append(state.clone())
 
         best_states.sort(key=score_fn, reverse=True)
         return best_states[:self.beam_width]

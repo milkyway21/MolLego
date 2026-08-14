@@ -1,0 +1,3 @@
+name: legacy_ar
+
+# Compatibility path using configs/model/default.yaml::planner.

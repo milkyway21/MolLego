@@ -6,6 +6,20 @@
 
 ---
 
+## 人机协作入口（先读这里）
+
+| 文件 | 作用 |
+|------|------|
+| [`PROJECT.md`](PROJECT.md) | 研究问题、当前阶段、事实来源、验收标准 |
+| [`AGENTS.md`](AGENTS.md) | Agent 读写边界、验证流程、实验产物落盘规则 |
+| [`RESEARCH_DIARY.md`](RESEARCH_DIARY.md) | 科研日记（单一文件，按日期追加） |
+
+目录地图摘要：`molego/` 实现 · `scripts/` 入口 · `configs/` 参数 · `data/` 数据 · `experiments/` 实验日志 · `results/EXP-XXX/` 产物 · `docs/` 项目文档 · `literature/` 外部文献。
+
+正式实验须登记于 `experiments/registry.csv`，产物不得散落根目录。
+
+---
+
 ## 目录
 
 - [项目简介](#项目简介)

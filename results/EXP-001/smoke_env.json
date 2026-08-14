@@ -1,0 +1,14 @@
+{
+  "torch_version": "2.11.0+cu128",
+  "cuda_available": true,
+  "cuda_version": "12.8",
+  "device_count": 1,
+  "device_name": "NVIDIA GeForce RTX 5080",
+  "device_capability": [
+    12,
+    0
+  ],
+  "python_version": "3.12.13",
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "tensor_ok": true
+}

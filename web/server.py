@@ -31,9 +31,11 @@ logger = logging.getLogger("molego.web")
 # ────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 WEB_DIR = Path(__file__).parent.resolve()
-CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints"
-LOG_DIR = PROJECT_ROOT / "logs"
+CHECKPOINT_DIR = PROJECT_ROOT / "results" / "local_dev" / "checkpoints"
+LOG_DIR = PROJECT_ROOT / "results" / "local_dev" / "logs"
 DATA_DIR = PROJECT_ROOT / "data"
+CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 # Fragment images directory
 FRAGMENT_IMG_DIR = WEB_DIR / "fragment_images"

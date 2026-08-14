@@ -1,0 +1,192 @@
+{
+  "branches": [
+    {
+      "branch_id": "B0004",
+      "canonical_smiles": "CCN",
+      "coordinates_finite": true,
+      "stage4": {
+        "accepted": true,
+        "diffusion": {
+          "backend": null,
+          "checkpoint_validated": false,
+          "pos_only": true,
+          "requested": false,
+          "skip_reason": "disabled",
+          "used": false
+        },
+        "metrics": {
+          "energy_after_kcal_mol": -6.150268685178652,
+          "energy_before_kcal_mol": -4.020153579885088,
+          "energy_delta_kcal_mol": -2.130115105293564,
+          "estimated_strain_kcal_mol": 8.881784197001252e-15,
+          "force_field": "MMFF94s",
+          "force_field_converged": true,
+          "force_field_status_code": 0,
+          "heavy_atom_rmsd_angstrom": 0.06459886533908989,
+          "max_atom_displacement_angstrom": 0.09744964223377535,
+          "min_protein_ligand_vdw_ratio_after": 5.005345029780072,
+          "min_protein_ligand_vdw_ratio_before": 4.990422709743229,
+          "pocket_clash_count_after": 0,
+          "pocket_clash_count_before": 0,
+          "reference_conformers_succeeded": 50,
+          "reference_min_energy_kcal_mol": -6.150268685178661,
+          "specified_stereobonds": 0,
+          "specified_stereocenters": 0,
+          "stereochemistry_preserved": true,
+          "topology_preserved": true
+        },
+        "rejection_reasons": [],
+        "status": "refined",
+        "warnings": []
+      }
+    },
+    {
+      "branch_id": "B0005",
+      "canonical_smiles": "CCO",
+      "coordinates_finite": true,
+      "stage4": {
+        "accepted": true,
+        "diffusion": {
+          "backend": null,
+          "checkpoint_validated": false,
+          "pos_only": true,
+          "requested": false,
+          "skip_reason": "disabled",
+          "used": false
+        },
+        "metrics": {
+          "energy_after_kcal_mol": -1.3368570638365949,
+          "energy_before_kcal_mol": -0.48130951943061284,
+          "energy_delta_kcal_mol": -0.855547544405982,
+          "estimated_strain_kcal_mol": 0.18024051338777292,
+          "force_field": "MMFF94s",
+          "force_field_converged": true,
+          "force_field_status_code": 0,
+          "heavy_atom_rmsd_angstrom": 0.038554509871344726,
+          "max_atom_displacement_angstrom": 0.04736243093641175,
+          "min_protein_ligand_vdw_ratio_after": 4.904787398669781,
+          "min_protein_ligand_vdw_ratio_before": 4.902196911426786,
+          "pocket_clash_count_after": 0,
+          "pocket_clash_count_before": 0,
+          "reference_conformers_succeeded": 50,
+          "reference_min_energy_kcal_mol": -1.5170975772243678,
+          "specified_stereobonds": 0,
+          "specified_stereocenters": 0,
+          "stereochemistry_preserved": true,
+          "topology_preserved": true
+        },
+        "rejection_reasons": [],
+        "status": "refined",
+        "warnings": []
+      }
+    },
+    {
+      "branch_id": "B0006",
+      "canonical_smiles": "CCF",
+      "coordinates_finite": true,
+      "stage4": {
+        "accepted": true,
+        "diffusion": {
+          "backend": null,
+          "checkpoint_validated": false,
+          "pos_only": true,
+          "requested": false,
+          "skip_reason": "disabled",
+          "used": false
+        },
+        "metrics": {
+          "energy_after_kcal_mol": -2.400929539786907,
+          "energy_before_kcal_mol": -1.3750985862126512,
+          "energy_delta_kcal_mol": -1.0258309535742556,
+          "estimated_strain_kcal_mol": 2.4933388687031766e-11,
+          "force_field": "MMFF94s",
+          "force_field_converged": true,
+          "force_field_status_code": 0,
+          "heavy_atom_rmsd_angstrom": 0.07075513712280508,
+          "max_atom_displacement_angstrom": 0.12156252545551745,
+          "min_protein_ligand_vdw_ratio_after": 4.965803457919774,
+          "min_protein_ligand_vdw_ratio_before": 4.963610553716814,
+          "pocket_clash_count_after": 0,
+          "pocket_clash_count_before": 0,
+          "reference_conformers_succeeded": 50,
+          "reference_min_energy_kcal_mol": -2.40092953981184,
+          "specified_stereobonds": 0,
+          "specified_stereocenters": 0,
+          "stereochemistry_preserved": true,
+          "topology_preserved": true
+        },
+        "rejection_reasons": [],
+        "status": "refined",
+        "warnings": []
+      }
+    }
+  ],
+  "created_at": "2026-08-10T15:50:42.094987+00:00",
+  "episode_status": "COMPLETED",
+  "experiment_id": "EXP-014",
+  "limitations": [
+    "synthetic pocket and scripted Stage2 proposals",
+    "no validated TargetDiff checkpoint was loaded",
+    "MMFF strain reference is a finite ETKDGv3 ensemble, not a global minimum",
+    "no binding affinity, docking accuracy, or bioactivity conclusion"
+  ],
+  "metrics": {
+    "energy_non_increasing": 3,
+    "finite_coordinate_branches": 3,
+    "force_field_converged": 3,
+    "max_heavy_atom_rmsd_angstrom": 0.07075513712280508,
+    "mean_energy_delta_kcal_mol": -1.3371645344246004,
+    "stage4_accepted": 3,
+    "stereo_probe_accepted": true,
+    "stereo_probe_specified_centers": 1,
+    "targetdiff_used": 0,
+    "terminal_branches": 3,
+    "topology_and_stereo_preserved": 3
+  },
+  "schema_version": "1.0",
+  "scientific_performance_claim": false,
+  "stereo_probe": {
+    "canonical_smiles": "C[C@H](O)C(=O)O",
+    "stage4": {
+      "accepted": true,
+      "diffusion": {
+        "backend": null,
+        "checkpoint_validated": false,
+        "pos_only": true,
+        "requested": false,
+        "skip_reason": "disabled",
+        "used": false
+      },
+      "metrics": {
+        "energy_after_kcal_mol": 11.082607183273986,
+        "energy_before_kcal_mol": 25.395097294977003,
+        "energy_delta_kcal_mol": -14.312490111703017,
+        "estimated_strain_kcal_mol": 0.279076433149239,
+        "force_field": "MMFF94s",
+        "force_field_converged": true,
+        "force_field_status_code": 0,
+        "heavy_atom_rmsd_angstrom": 0.3954324837462581,
+        "max_atom_displacement_angstrom": 0.498730911771577,
+        "min_protein_ligand_vdw_ratio_after": 4.8231466474567135,
+        "min_protein_ligand_vdw_ratio_before": 4.7165253022107825,
+        "pocket_clash_count_after": 0,
+        "pocket_clash_count_before": 0,
+        "reference_conformers_succeeded": 50,
+        "reference_min_energy_kcal_mol": 10.803530750124747,
+        "specified_stereobonds": 0,
+        "specified_stereocenters": 1,
+        "stereochemistry_preserved": true,
+        "topology_preserved": true
+      },
+      "rejection_reasons": [],
+      "status": "refined",
+      "warnings": []
+    }
+  },
+  "success": true,
+  "targetdiff_policy": {
+    "enabled": false,
+    "expected_behavior": "force_field_only",
+    "validated_backend_supplied": false
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "experiment_id": "EXP-000",
+  "experiment_name": "scaffold_inventory",
+  "status": "completed",
+  "date": "2026-08-01",
+  "git_branch": "main",
+  "git_commit": "84e7277f8ef062d2a7e011feb7b456c30c88b800",
+  "config_path": null,
+  "command": "manual inventory (no training run)",
+  "experiment_log": "experiments/EXP-000_scaffold_inventory.md",
+  "related_diary": "RESEARCH_DIARY.md#2026-08-01",
+  "notes": "M0 baseline: directory map and governance files only. No model metrics."
+}

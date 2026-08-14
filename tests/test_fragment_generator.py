@@ -1,5 +1,7 @@
 """T-2: Fragment generator forward pass + SwiGLU gradient flow tests."""
 
+from types import MethodType
+
 import pytest
 import torch
 from molego.planner.fragment_generator import (
@@ -72,3 +74,42 @@ class TestFragmentGenerator:
         )
         assert torch.isfinite(out["action_logits"]).all()
         assert torch.isfinite(out["fragment_logits"]).all()
+
+    def test_forward_exposes_training_contract(self, generator):
+        out = generator(
+            torch.randn(1, 8, 64),
+            torch.tensor([[0, 1]]),
+            torch.zeros(1, dtype=torch.long),
+            torch.tensor([0.5]),
+            torch.tensor([10.0]),
+            torch.tensor([0.3]),
+            torch.zeros(1, dtype=torch.long),
+        )
+
+        assert out["geometry_pred"] is out["predicted_coords"]
+        assert out["torsion_pred"] is out["torsion_predictions"]
+        assert out["energy_pred"] is out["predicted_conf_energy"]
+        assert out["interaction_improvement_pred"] is out["interaction_improvement_score"]
+
+    def test_generate_step_samples_only_last_timestep(self, generator):
+        def fake_forward(self, *args, **kwargs):
+            fragment_logits = torch.full((1, 2, 50), -100.0)
+            fragment_logits[0, 0, 3] = 100.0
+            fragment_logits[0, 1, 7] = 100.0
+            return {
+                "fragment_logits": fragment_logits,
+                "action_logits": torch.zeros(1, 2, 14),
+                "predicted_coords": torch.zeros(1, 20, 3),
+                "predicted_conf_energy": torch.zeros(1),
+                "predicted_strain_energy": torch.zeros(1),
+                "interaction_improvement_score": torch.zeros(1),
+            }
+
+        generator.forward = MethodType(fake_forward, generator)
+        result = generator.generate_step(
+            memory=torch.randn(1, 8, 64),
+            current_seq=[0, 1],
+            prev_action_id=0,
+        )
+
+        assert result["fragment_id"] == 7

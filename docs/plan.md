@@ -156,13 +156,14 @@
 - **状态**: `[ ]`
 
 ### P2-4. 实现 torch Dataset 类
-- **文件**: `molego/data/`（新建 `molego/data/pdbbind_dataset.py`）
-- **问题**: 数据 processor 输出原始结构，无 `torch.utils.data.Dataset` 实现。
+- **文件**: `molego/data/pdbbind_dataset.py`、`molego/data/dataset.py`、`molego/data/stage2_dataset.py`
+- **问题**: 包骨架存在，但当前实现为 **M1 stub**（构造即 `NotImplementedError`）；无可用 `torch.utils.data.Dataset`。
 - **修复**: 实现 `PDBbindDataset(Dataset)`:
-  - `__init__`: 调用 `PDBbindProcessor` 预处理，缓存到 `.pt` 文件
+  - `__init__`: 读取 `data/raw/pdbbind`（或 processed 缓存），预处理可缓存到 `.pt`
   - `__getitem__`: 返回训练所需的 batch dict（atom_types, coords, features, mask, labels）
-  - `collate_fn`: 处理变长序列的 padding
-- **状态**: `[x]`
+  - `collate_fn`: 处理变长序列的 padding（`collate_variable_length`）
+- **状态**: `[ ]`（2026-08-01 审计：与 `PROJECT.md` 对齐；勿标已完成）
+- **验收**: 见 `PROJECT.md` §5 P0；正式数据 smoke 建议登记 `EXP-002`
 
 ### P2-5. VinaDock Gasteiger 电荷
 - **文件**: `molego/affinity/vinadock_engine.py`, `_mol_to_pdbqt()` 约第 222 行

@@ -36,11 +36,11 @@ def compute_dihedral_angle(
     b2 = coords[idx_c] - coords[idx_b]
     b3 = coords[idx_d] - coords[idx_c]
 
-    n1 = torch.cross(b1, b2)
-    n2 = torch.cross(b2, b3)
+    n1 = torch.cross(b1, b2, dim=0)
+    n2 = torch.cross(b2, b3, dim=0)
     b2_norm = b2 / (b2.norm() + 1e-8)
 
-    m1 = torch.cross(n1, b2_norm)
+    m1 = torch.cross(n1, b2_norm, dim=0)
     x = torch.dot(m1, n2)
     y = torch.dot(n1, n2)
     return torch.atan2(x, y).item() * 180.0 / math.pi
@@ -80,10 +80,12 @@ def align_coords_to_reference(
 
     # SVD rotation
     H = coords_c.T @ ref_c
-    U, S, Vt = torch.linalg.svd(H)
-    d = torch.det(Vt.T @ U.T)
-    sign_matrix = torch.diag(torch.tensor([1.0, 1.0, d], device=coords.device))
-    R = Vt.T @ sign_matrix @ U.T
+    U, _, Vt = torch.linalg.svd(H)
+    d = torch.det(U @ Vt)
+    sign_matrix = torch.eye(3, device=coords.device, dtype=coords.dtype)
+    sign_matrix[-1, -1] = d
+    # Row-vector convention: coords_c @ R ~= ref_c.
+    R = U @ sign_matrix @ Vt
 
     aligned = (coords_c @ R) + r_center
     return aligned

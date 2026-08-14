@@ -7,6 +7,8 @@ world_model:
   top_n_hotspots: 10
   num_fragment_types: 50
   max_atoms: 512
+  max_neighbors: 32
+  neighbor_radius: 8.0
 
 planner:
   hidden_dim: 512

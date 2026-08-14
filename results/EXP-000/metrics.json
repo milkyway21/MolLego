@@ -1,0 +1,14 @@
+{
+  "experiment_id": "EXP-000",
+  "simulated": false,
+  "training_run": false,
+  "metrics": {
+    "structure_documented": true,
+    "project_md_present": true,
+    "agents_md_present": true,
+    "research_diary_single_file": true,
+    "registry_has_exp000": true
+  },
+  "scientific_performance_metrics": null,
+  "disclaimer": "No Validity, Uniqueness, docking, or loss values. Do not cite as model results."
+}

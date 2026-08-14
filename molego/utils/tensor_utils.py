@@ -130,9 +130,16 @@ def scatter_mean(
     Returns:
         聚合后的张量
     """
-    out = src.new_zeros(dim_size, *src.shape[1:])
+    if dim < 0:
+        dim += src.dim()
+    if dim != 0:
+        moved = src.movedim(dim, 0)
+        reduced = scatter_mean(moved, index, dim_size, dim=0)
+        return reduced.movedim(0, dim)
+
+    out = src.new_zeros((dim_size, *src.shape[1:]))
     count = src.new_zeros(dim_size)
-    out.scatter_add_(dim, index.unsqueeze(-1).expand_as(src), src)
-    count.scatter_add_(0, index, torch.ones_like(index, dtype=src.dtype))
-    count = count.clamp(min=1).unsqueeze(-1).expand_as(out)
-    return out / count
+    out.index_add_(0, index, src)
+    count.index_add_(0, index, torch.ones_like(index, dtype=src.dtype))
+    count_shape = (dim_size,) + (1,) * (src.dim() - 1)
+    return out / count.clamp(min=1).view(count_shape)

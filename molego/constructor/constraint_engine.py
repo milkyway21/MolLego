@@ -524,7 +524,8 @@ class HBondAngleValidator:
             )
             angle_deg = torch.acos(cos_angle.clamp(-1, 1)).item() * 180 / math.pi
 
-            if angle_deg < min_angle or angle_deg > max_angle:
+            tolerance = 1e-4
+            if angle_deg < min_angle - tolerance or angle_deg > max_angle + tolerance:
                 violations.append(
                     f"H-bond angle {donor}-H...{acceptor}: {angle_deg:.1f}° "
                     f"not in [{min_angle}, {max_angle}]"
@@ -591,12 +592,9 @@ class AromaticityValidator:
                     if anum == 6:  # Carbon
                         pi_count += 1
                     elif anum == 7:  # Nitrogen
-                        if atom.GetTotalDegree() <= 2:
-                            # Pyrrole-like: lone pair in ring, 2 pi electrons
-                            pi_count += 2
-                        else:
-                            # Pyridine-like: lone pair out of ring, 1 pi electron
-                            pi_count += 1
+                        # Aromatic [nH] contributes its lone pair; pyridine-like
+                        # aromatic n contributes one electron regardless of degree.
+                        pi_count += 2 if atom.GetTotalNumHs() > 0 else 1
                     elif anum in (8, 16):  # O, S: lone pair in ring, 2 pi electrons
                         pi_count += 2
                     else:
@@ -847,11 +845,9 @@ class GeometryEnergyConstraintEngine(nn.Module):
         energy_ok: bool,
     ) -> torch.Tensor:
         """对无效操作进行 mask，从源头拒绝非法生成。"""
-        mask = torch.ones_like(action_logits)
-        if not current_state_valid:
-            # 如果当前状态已无效，只允许 TERMINATE
-            mask[..., :-1] = 0.0
-        if not energy_ok:
-            # 能量超阈值，禁止增加复杂度的操作
-            mask[..., :len(action_logits.shape) - 1] *= 0.5
-        return action_logits * mask
+        masked = action_logits.clone()
+        if not current_state_valid or not energy_ok:
+            # 当前状态或能量不允许继续扩展时，只允许最后一类 TERMINATE。
+            # 使用 -inf 保证 softmax 后非法动作概率严格为零。
+            masked[..., :-1] = float("-inf")
+        return masked

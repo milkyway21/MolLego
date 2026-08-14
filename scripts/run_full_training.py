@@ -3,9 +3,8 @@ MoLego 完整训练脚本 — PDBbind 数据。
 Stage 1 → Stage 2 → Generation test。
 
 用法：
-  python scripts/run_full_training.py --data-dir ./data/pdbbind
-  python scripts/run_full_training.py --data-dir ./data/pdbbind --stage 1
-  python scripts/run_full_training.py --data-dir ./data/pdbbind --stage 2
+  python scripts/run_full_training.py --data-dir data/raw/pdbbind
+  python scripts/run_full_training.py --data-dir data/raw/pdbbind --stage 1 --exp-id EXP-001
 """
 
 import sys
@@ -19,26 +18,36 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import torch
 from torch.utils.data import DataLoader
 
+from molego.utils.paths import default_data_dir, resolve_checkpoint_dir
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 logger = logging.getLogger(__name__)
 
 
 def main():
     parser = argparse.ArgumentParser(description="MoLego Full Training")
-    parser.add_argument("--data-dir", type=str, default="./data/pdbbind", help="PDBbind data directory")
+    parser.add_argument("--data-dir", type=str, default=str(default_data_dir()), help="PDBbind data directory")
     parser.add_argument("--stage", type=int, default=0, help="0=all, 1=Stage1, 2=Stage2")
     parser.add_argument("--epochs-s1", type=int, default=10, help="Stage 1 epochs")
     parser.add_argument("--epochs-s2", type=int, default=10, help="Stage 2 epochs")
-    parser.add_argument("--batch-s1", type=int, default=32, help="Stage 1 batch size")
-    parser.add_argument("--batch-s2", type=int, default=16, help="Stage 2 batch size")
+    parser.add_argument("--batch-s1", type=int, default=4, help="Stage 1 batch size")
+    parser.add_argument("--batch-s2", type=int, default=2, help="Stage 2 batch size")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate")
     parser.add_argument("--hidden", type=int, default=256, help="Hidden dimension")
     parser.add_argument("--layers", type=int, default=4, help="Transformer layers")
     parser.add_argument("--heads", type=int, default=8, help="Attention heads")
     parser.add_argument("--device", type=str, default="auto", help="Device (auto/cpu/cuda)")
-    parser.add_argument("--output", type=str, default="./checkpoints/full", help="Output directory")
+    parser.add_argument("--exp-id", type=str, default=None, help="Experiment ID EXP-XXX")
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=None,
+        help="Output directory (default: results/local_dev/checkpoints or results/EXP-XXX/checkpoints)",
+    )
     parser.add_argument("--max-samples", type=int, default=None, help="Max samples (for debugging)")
     args = parser.parse_args()
+    if not args.output:
+        args.output = str(resolve_checkpoint_dir(args.exp_id))
 
     # Device
     if args.device == "auto":
@@ -97,7 +106,7 @@ def main():
         logger.info("Stage 1: Interaction World Model")
         logger.info("=" * 50)
 
-        from molego.data.pdbbind_dataset import PDBbindDataset
+        from molego.data.pdbbind_dataset import PDBbindDataset, collate_variable_length
 
         s1_ds = PDBbindDataset(
             data_dir=args.data_dir,
@@ -109,7 +118,7 @@ def main():
 
         s1_dl = DataLoader(
             s1_ds, batch_size=args.batch_s1, shuffle=True,
-            collate_fn=collate_s1, num_workers=0,
+            collate_fn=collate_variable_length, num_workers=0,
         )
         s1_result = trainer.train_stage1(s1_dl, epochs=args.epochs_s1, lr=args.lr)
         logger.info(f"Stage 1 losses: {[round(l, 4) for l in s1_result['losses']]}")
@@ -193,11 +202,6 @@ def main():
     elapsed = time.time() - t0
     logger.info(f"\nTotal time: {elapsed:.1f}s")
     logger.info(f"Checkpoints: {args.output}/")
-
-
-def collate_s1(batch):
-    from molego.data.pdbbind_dataset import collate_variable_length
-    return collate_variable_length(batch)
 
 
 if __name__ == "__main__":

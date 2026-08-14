@@ -1,33 +1,54 @@
-# Training Configuration
+# Training Configuration (tuned for single RTX 5080 16GB)
 stage1:
   epochs: 50
   lr: 1e-4
   weight_decay: 0.01
-  batch_size: 16
+  batch_size: 4
   gradient_clip: 1.0
+  loss_weights:
+    hotspot: 1.0
+    intensity: 0.5
+    interaction: 1.0
+    query_occupancy: 1.0
+    query_anchor: 0.5
+    query_interaction: 1.0
+    query_family: 1.0
+    query_direction: 0.2
+    query_geometry: 0.2
+    query_xp_utility: 0.2
+    state_satisfaction: 1.0
+    state_interaction: 1.0
+    state_blocked: 0.5
+    state_score_delta: 0.2
 
 stage2:
   epochs: 30
   lr: 5e-5
   weight_decay: 0.01
-  batch_size: 8
+  batch_size: 2
   gradient_clip: 1.0
+  warmup_ratio: 0.05
+  early_stopping_patience: 8
+  supervision: rdkit_deterministic_pseudo
+  freeze_stage1: true
+  fragment_vocab_size: 200
+  ignore_index: -100
 
 stage3:
   epochs: 20
   lr: 1e-5
   weight_decay: 0.01
-  batch_size: 4
+  batch_size: 1
   gradient_clip: 0.5
 
 joint_finetune:
   epochs: 5
   lr: 1e-6
-  batch_size: 4
+  batch_size: 1
 
 optimizer: adamw
 scheduler: cosine
 warmup_steps: 1000
-checkpoint_dir: ./checkpoints
-log_dir: ./logs
+checkpoint_dir: results/local_dev/checkpoints
+log_dir: results/local_dev/logs
 wandb_project: molego

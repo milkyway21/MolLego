@@ -57,3 +57,12 @@ class TestSE3PocketEncoder:
         for key in ["node_features", "pocket_embedding"]:
             if key in out and out[key] is not None:
                 assert torch.isfinite(out[key]).all(), f"{key} contains non-finite values"
+
+    def test_receptor_coordinates_remain_fixed(self, encoder):
+        atom_types = torch.randint(0, 10, (1, 6))
+        coords = torch.randn(1, 6, 3)
+        features = torch.randn(1, 6, 6)
+
+        out = encoder(atom_types, coords, features)
+
+        assert torch.equal(out["coords"], coords)

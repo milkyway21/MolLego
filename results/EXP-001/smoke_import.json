@@ -1,0 +1,7 @@
+{
+  "molego_file": "/mnt/d/MolLego/molego/__init__.py",
+  "torch_version": "2.11.0+cu128",
+  "cuda_available": true,
+  "rdkit_version": "2026.03.4",
+  "import_ok": true
+}

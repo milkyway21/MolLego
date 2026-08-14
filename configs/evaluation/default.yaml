@@ -1,0 +1,15 @@
+# Tiered evidence tools. Tier-2 integrations are intentionally not configured yet.
+tools:
+  rdkit_structure:
+    enabled: true
+    tier: 0
+    required: true
+  rdkit_properties:
+    enabled: true
+    tier: 0
+    required: true
+  geometry_constraints:
+    enabled: true
+    tier: 1
+    required: true
+tier_budgets: {}
