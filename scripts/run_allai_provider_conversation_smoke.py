@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 from typing import Any
@@ -33,7 +34,7 @@ from molego.utils.paths import require_registered_experiment, resolve_run_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTERED_EXP_ID = "EXP-018"
+_EXP_ID_PATTERN = re.compile(r"^EXP-[0-9]{3}$")
 
 
 def _atomic_json(path: Path, payload: MappingJSON) -> None:
@@ -52,6 +53,15 @@ def _atomic_json(path: Path, payload: MappingJSON) -> None:
 
 
 MappingJSON = dict[str, Any]
+
+
+def _normalize_experiment_id(value: str) -> str:
+    """Normalize and validate a registry experiment identifier."""
+
+    exp_id = value.strip().upper()
+    if _EXP_ID_PATTERN.fullmatch(exp_id) is None:
+        raise ValueError("experiment id must use the EXP-XXX form")
+    return exp_id
 
 
 def _package_version(distribution: str) -> str | None:
@@ -161,6 +171,7 @@ def _run(config: MappingJSON) -> MappingJSON:
         "timeout_seconds": float(provider["timeout_seconds"]),
         "max_request_bytes": int(provider["max_request_bytes"]),
         "max_response_bytes": int(provider["max_response_bytes"]),
+        "user_agent": str(provider.get("user_agent", "MoLego/0.1")),
     }
     http_transport = OpenAICompatibleTransport(
         **common,
@@ -215,9 +226,7 @@ def main() -> None:
         help="Local untracked credential JSON; its path/value are not persisted",
     )
     args = parser.parse_args()
-    exp_id = args.exp_id.strip().upper()
-    if exp_id != REGISTERED_EXP_ID:
-        raise ValueError(f"this runner is registered only for {REGISTERED_EXP_ID}")
+    exp_id = _normalize_experiment_id(args.exp_id)
     require_registered_experiment(exp_id)
     config_object, config, config_path = _load_config(exp_id)
     credential_source = _configure_credential(config, args.auth_json)

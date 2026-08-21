@@ -4,7 +4,10 @@ import json
 
 import pytest
 
-from scripts.run_allai_provider_conversation_smoke import _configure_credential
+from scripts.run_allai_provider_conversation_smoke import (
+    _configure_credential,
+    _normalize_experiment_id,
+)
 
 
 def _config() -> dict:
@@ -34,3 +37,9 @@ def test_provider_runner_rejects_empty_auth_before_experiment_output(tmp_path, m
 
     with pytest.raises(RuntimeError, match="field is unavailable"):
         _configure_credential(_config(), str(auth))
+
+
+def test_provider_runner_accepts_new_registered_experiment_ids():
+    assert _normalize_experiment_id(" exp-019 ") == "EXP-019"
+    with pytest.raises(ValueError, match="EXP-XXX"):
+        _normalize_experiment_id("EXP-18")
