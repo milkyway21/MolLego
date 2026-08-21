@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from rdkit import Chem
 
+from molego.affinity.meeko_prep import PreparationResult, PreparationStatus
 from molego.core.fragment_token import ChemicalAction
 from molego.design.protocol import (
     DesignState,
@@ -45,6 +46,18 @@ class _RejectingRefiner:
     def refine(self, snapshot):
         self.calls += 1
         return _RejectingRefinement()
+
+
+class _FailingLigandPreparer:
+    def prepare(self, snapshot, output_path):
+        return PreparationResult(
+            status=PreparationStatus.FAILED,
+            output_path=None,
+            tool="fixture",
+            tool_version="test",
+            duration_ms=0.0,
+            error_code="FIXTURE_STOP_AFTER_STAGE4",
+        )
 
 
 def _stage3_parent() -> DesignState:
@@ -168,13 +181,14 @@ def test_stage3_rejects_invalid_fragment_geometry_before_stage4(tmp_path):
     assert not (tmp_path / "round_01" / "R01-P0" / "candidate.sdf").exists()
 
 
-def test_stage3_pass_evidence_is_preserved_when_stage4_runs(tmp_path):
+def test_stage3_pass_skips_stage4_when_disabled(tmp_path):
     parent = _stage3_parent()
     pipeline = AllAIDesignPipeline(
         transport=_UnusedTransport(),
-        config=AllAIDesignConfig(scoring_backend="glide_sp"),
+        config=AllAIDesignConfig(scoring_backend="glide_sp", stage4_enabled=False),
     )
     refiner = _RejectingRefiner()
+    pipeline.ligand_preparer = _FailingLigandPreparer()
 
     candidate = pipeline._evaluate_candidate(
         state=parent,
@@ -190,13 +204,43 @@ def test_stage3_pass_evidence_is_preserved_when_stage4_runs(tmp_path):
     )
 
     assert not candidate.accepted
-    assert candidate.rejection_codes == ("GEOMETRY_REFINEMENT_REJECTED",)
-    assert refiner.calls == 1
+    assert candidate.rejection_codes == ("MEEKO_PREPARATION_FAILED",)
+    assert refiner.calls == 0
     assert candidate.report["stage3"]["status"] == "PASSED"
+    assert candidate.report["refinement"] == {
+        "status": "SKIPPED",
+        "reason": "disabled_by_run_policy",
+        "called": False,
+        "coordinate_source": "stage3",
+    }
     assert all(
         item["candidate_accepted"]
         for item in candidate.report["stage3"]["tool_results"]
     )
+
+
+def test_legacy_stage4_branch_remains_available_when_explicitly_enabled(tmp_path):
+    pipeline = AllAIDesignPipeline(
+        transport=_UnusedTransport(),
+        config=AllAIDesignConfig(scoring_backend="glide_sp", stage4_enabled=True),
+    )
+    refiner = _RejectingRefiner()
+
+    candidate = pipeline._evaluate_candidate(
+        state=_stage3_parent(),
+        action=_stage3_action(),
+        round_index=1,
+        output=tmp_path,
+        refiner=refiner,
+        reference_mol=Chem.MolFromSmiles("CCC"),
+        reference_score=-1.0,
+        receptor_path=tmp_path / "unused.pdbqt",
+        box=None,
+        clipped_pdb=tmp_path / "unused.pdb",
+    )
+
+    assert candidate.rejection_codes == ("GEOMETRY_REFINEMENT_REJECTED",)
+    assert refiner.calls == 1
 
 
 def test_mock_places_fragment_in_cavity_frame_not_on_residue_centroid():

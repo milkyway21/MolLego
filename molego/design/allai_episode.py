@@ -105,6 +105,7 @@ class AllAIEpisodeResult:
 CandidateEvaluator = Callable[
     [DesignState, MolecularAction, int], AllAICandidateResult
 ]
+TerminalEligibility = Callable[[DesignState], bool]
 
 
 class AllAIEpisodeRunner:
@@ -120,6 +121,7 @@ class AllAIEpisodeRunner:
         renderer: AllAIPromptRenderer | None = None,
         output_dir: str | Path | None = None,
         response_retries: int = 1,
+        terminal_eligibility: TerminalEligibility | None = None,
     ) -> None:
         if not 1 <= min_rounds <= max_rounds <= 8:
             raise ValueError("round limits must satisfy 1 <= min <= max <= 8")
@@ -132,6 +134,7 @@ class AllAIEpisodeRunner:
         self.renderer = renderer or AllAIPromptRenderer()
         self.output_dir = Path(output_dir) if output_dir is not None else None
         self.response_retries = response_retries
+        self.terminal_eligibility = terminal_eligibility
 
     def run(
         self,
@@ -237,6 +240,28 @@ class AllAIEpisodeRunner:
                     else AllAIDirective.CONTINUE_CURRENT
                 )
 
+            if round_index >= self.min_rounds:
+                if (
+                    directive is AllAIDirective.TERMINATE_SELECTED
+                    and selected is not None
+                    and selected.state is not None
+                    and not self._terminal_eligible(selected.state)
+                ):
+                    warnings.append(
+                        f"round {round_index}: terminal-ineligible selected molecule; "
+                        "termination overridden"
+                    )
+                    directive = AllAIDirective.CONTINUE_SELECTED
+                elif (
+                    directive is AllAIDirective.TERMINATE_CURRENT
+                    and not self._terminal_eligible(current)
+                ):
+                    warnings.append(
+                        f"round {round_index}: terminal-ineligible current molecule; "
+                        "termination overridden"
+                    )
+                    directive = AllAIDirective.CONTINUE_CURRENT
+
             if directive is AllAIDirective.CONTINUE_SELECTED and selected is None:
                 raise ProtocolValidationError(
                     "CONTINUE_SELECTED requires an accepted selected candidate"
@@ -269,6 +294,17 @@ class AllAIEpisodeRunner:
                         "CONTINUE_CURRENT must not select a candidate"
                     )
                 if round_index == self.max_rounds:
+                    if not self._terminal_eligible(current):
+                        warnings.append(
+                            "max_rounds reached without a terminal-eligible molecule"
+                        )
+                        current = replace(current, status=BranchStatus.FAILED)
+                        return self._finish(
+                            current,
+                            rounds,
+                            warnings,
+                            "NO_TERMINAL_ELIGIBLE_CANDIDATE",
+                        )
                     warnings.append("max_rounds reached; current molecule terminated")
                     current = replace(current, status=BranchStatus.TERMINATED)
                     return self._finish(current, rounds, warnings, "MAX_ROUNDS")
@@ -279,11 +315,27 @@ class AllAIEpisodeRunner:
                 current = replace(current, status=BranchStatus.TERMINATED)
                 return self._finish(current, rounds, warnings, "TERMINATED_SELECTED")
             if round_index == self.max_rounds:
+                if not self._terminal_eligible(current):
+                    warnings.append(
+                        "max_rounds reached without a terminal-eligible molecule"
+                    )
+                    current = replace(current, status=BranchStatus.FAILED)
+                    return self._finish(
+                        current,
+                        rounds,
+                        warnings,
+                        "NO_TERMINAL_ELIGIBLE_CANDIDATE",
+                    )
                 warnings.append("max_rounds reached; selected current candidate terminated")
                 current = replace(current, status=BranchStatus.TERMINATED)
                 return self._finish(current, rounds, warnings, "MAX_ROUNDS")
 
         raise AssertionError("bounded AllAI loop ended unexpectedly")
+
+    def _terminal_eligible(self, state: DesignState) -> bool:
+        if self.terminal_eligibility is None:
+            return True
+        return bool(self.terminal_eligibility(state))
 
     def _request_proposal(self, prompt: str) -> AllAIProposalResponse:
         error: Exception | None = None

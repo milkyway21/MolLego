@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import math
 from pathlib import Path
@@ -17,6 +18,29 @@ from rdkit.Chem import AllChem, Crippen, Descriptors, FilterCatalog, Lipinski, Q
 
 from .allai_context import exact_reference_copy, reference_similarity
 from .protocol import MoleculeSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class AllAITerminalGateConfig:
+    """Approved hard gates for accepting a completed AllAI molecule."""
+
+    qed_min_exclusive: float = 0.2
+    sa_min_exclusive: float = 0.2
+    pains_max_alerts: int = 0
+    lipinski_max_violations_exclusive: int = 1
+    lilly_demerit_max_inclusive: float = 100.0
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.qed_min_exclusive <= 1.0:
+            raise ValueError("qed_min_exclusive must be within [0, 1]")
+        if not 0.0 <= self.sa_min_exclusive <= 1.0:
+            raise ValueError("sa_min_exclusive must be within [0, 1]")
+        if self.pains_max_alerts < 0:
+            raise ValueError("pains_max_alerts cannot be negative")
+        if self.lipinski_max_violations_exclusive < 1:
+            raise ValueError("lipinski_max_violations_exclusive must be positive")
+        if self.lilly_demerit_max_inclusive < 0:
+            raise ValueError("lilly_demerit_max_inclusive cannot be negative")
 
 
 def _extract_lilly_demerits(lines: list[str]) -> list[float]:
@@ -293,4 +317,142 @@ def chemistry_report(
         "pains": pains_report(mol),
         "lilly": (lilly_runner or LillyRulesRunner()).evaluate(mol),
         "structure_energy": forcefield_energy_report(mol),
+    }
+
+
+def terminal_gate_report(
+    candidate_report: Mapping[str, Any],
+    *,
+    config: AllAITerminalGateConfig | None = None,
+) -> dict[str, Any]:
+    """Evaluate final-molecule gates without changing intermediate eligibility.
+
+    The input is treated as provider/tool-edge data: missing, non-finite or
+    incorrectly typed values fail closed and are preserved as ``None`` in the
+    structured check evidence.
+    """
+
+    policy = config or AllAITerminalGateConfig()
+
+    def section(name: str) -> Mapping[str, Any]:
+        value = candidate_report.get(name)
+        return value if isinstance(value, Mapping) else {}
+
+    def number(value: object) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        numeric = float(value)
+        return numeric if math.isfinite(numeric) else None
+
+    def integer(value: object) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return value
+
+    structure = section("full_structure")
+    atom_numbers = structure.get("atom_numbers")
+    atom_count = len(atom_numbers) if isinstance(atom_numbers, (list, tuple)) else 0
+    reference = section("reference")
+    exact_copy = reference.get("exact_canonical_copy")
+    exact_copy_value = exact_copy if isinstance(exact_copy, bool) else None
+    vina = section("fixed_pose_vina")
+    vina_score = number(vina.get("score"))
+    reference_score = number(vina.get("reference_score"))
+    qed = number(candidate_report.get("qed"))
+    sa = number(section("sa").get("normalized_0_to_1_higher_better"))
+    pains = integer(section("pains").get("alert_count"))
+    lipinski = integer(section("lipinski").get("violation_count"))
+    lilly = section("lilly")
+    lilly_status = lilly.get("status") if isinstance(lilly.get("status"), str) else None
+    lilly_demerit = number(lilly.get("demerit_total"))
+
+    checks = {
+        "nonempty": {
+            "actual": atom_count,
+            "operator": ">",
+            "threshold": 0,
+            "pass": atom_count > 0,
+        },
+        "reference_copy": {
+            "actual": exact_copy_value,
+            "operator": "==",
+            "threshold": False,
+            "pass": exact_copy_value is False,
+        },
+        "vina": {
+            "actual": vina_score,
+            "operator": "<",
+            "threshold": reference_score,
+            "pass": (
+                vina_score is not None
+                and reference_score is not None
+                and vina_score < reference_score
+            ),
+        },
+        "qed": {
+            "actual": qed,
+            "operator": ">",
+            "threshold": policy.qed_min_exclusive,
+            "pass": qed is not None and qed > policy.qed_min_exclusive,
+        },
+        "sa": {
+            "actual": sa,
+            "operator": ">",
+            "threshold": policy.sa_min_exclusive,
+            "pass": sa is not None and sa > policy.sa_min_exclusive,
+        },
+        "pains": {
+            "actual": pains,
+            "operator": "==",
+            "threshold": policy.pains_max_alerts,
+            "pass": pains is not None and pains == policy.pains_max_alerts,
+        },
+        "lipinski": {
+            "actual": lipinski,
+            "operator": "<",
+            "threshold": policy.lipinski_max_violations_exclusive,
+            "pass": (
+                lipinski is not None
+                and lipinski < policy.lipinski_max_violations_exclusive
+            ),
+        },
+        "lilly_status": {
+            "actual": lilly_status,
+            "operator": "==",
+            "threshold": "SUCCESS",
+            "pass": lilly_status == "SUCCESS" and lilly_demerit is not None,
+        },
+        "lilly_demerit": {
+            "actual": lilly_demerit,
+            "operator": "<=",
+            "threshold": policy.lilly_demerit_max_inclusive,
+            "pass": (
+                lilly_demerit is not None
+                and lilly_demerit <= policy.lilly_demerit_max_inclusive
+            ),
+        },
+    }
+    failure_codes: list[str] = []
+    failures = (
+        (not checks["nonempty"]["pass"], "EMPTY_FINAL_MOLECULE"),
+        (not checks["reference_copy"]["pass"], "EXACT_REFERENCE_COPY"),
+        (not checks["vina"]["pass"], "VINA_NOT_BETTER_THAN_REFERENCE"),
+        (not checks["qed"]["pass"], "QED_BELOW_GATE"),
+        (not checks["sa"]["pass"], "SA_BELOW_GATE"),
+        (not checks["pains"]["pass"], "PAINS_ALERT"),
+        (not checks["lipinski"]["pass"], "LIPINSKI_VIOLATION"),
+        (not checks["lilly_status"]["pass"], "LILLY_FAILED"),
+        (
+            lilly_demerit is not None
+            and lilly_demerit > policy.lilly_demerit_max_inclusive,
+            "LILLY_DEMERIT_EXCEEDED",
+        ),
+    )
+    for failed, code in failures:
+        if failed and code not in failure_codes:
+            failure_codes.append(code)
+    return {
+        "eligible": all(bool(check["pass"]) for check in checks.values()),
+        "checks": checks,
+        "failure_codes": failure_codes,
     }

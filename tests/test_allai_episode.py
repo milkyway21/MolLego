@@ -244,3 +244,72 @@ def test_all_rejected_candidates_can_continue_current_until_round_four():
     assert result.rounds_completed == 4
     assert result.final_state.molecule == initial.molecule
     assert result.status == "TERMINATED_CURRENT"
+
+
+def test_terminal_ineligible_selection_keeps_growing_until_eligible():
+    class AlwaysStop(_MockTransport):
+        def request_structured(self, phase, prompt, schema, schema_name):
+            response = super().request_structured(phase, prompt, schema, schema_name)
+            if phase == "decide":
+                response["directive"] = "TERMINATE_SELECTED"
+            return response
+
+    def evaluate(state, action, round_index):
+        eligible = round_index >= 5
+        return AllAICandidateResult(
+            proposal_id=action.proposal_id,
+            accepted=True,
+            state=replace(
+                state,
+                step=round_index,
+                metadata={"allai_terminal_gate": {"eligible": eligible}},
+            ),
+            report={"terminal_gate": {"eligible": eligible}},
+        )
+
+    result = AllAIEpisodeRunner(
+        transport=AlwaysStop(),
+        candidate_evaluator=evaluate,
+        min_rounds=4,
+        max_rounds=8,
+        terminal_eligibility=lambda state: bool(
+            state.metadata.get("allai_terminal_gate", {}).get("eligible")
+        ),
+    ).run(initial_state=_initial_state(), prompt_context={
+        "objective": {}, "reference": {}, "reference_interactions": [],
+        "fragment_guidance": "", "pocket_residues": [{"residue_id": "A:LEU1"}],
+    })
+
+    assert result.rounds_completed == 5
+    assert result.status == "TERMINATED_SELECTED"
+    assert any("terminal-ineligible" in warning for warning in result.warnings)
+
+
+def test_max_rounds_without_terminal_eligible_molecule_is_failure():
+    def evaluate(state, action, round_index):
+        return AllAICandidateResult(
+            proposal_id=action.proposal_id,
+            accepted=True,
+            state=replace(
+                state,
+                step=round_index,
+                metadata={"allai_terminal_gate": {"eligible": False}},
+            ),
+            report={"terminal_gate": {"eligible": False}},
+        )
+
+    result = AllAIEpisodeRunner(
+        transport=_MockTransport(),
+        candidate_evaluator=evaluate,
+        min_rounds=4,
+        max_rounds=4,
+        terminal_eligibility=lambda state: bool(
+            state.metadata.get("allai_terminal_gate", {}).get("eligible")
+        ),
+    ).run(initial_state=_initial_state(), prompt_context={
+        "objective": {}, "reference": {}, "reference_interactions": [],
+        "fragment_guidance": "", "pocket_residues": [{"residue_id": "A:LEU1"}],
+    })
+
+    assert result.status == "NO_TERMINAL_ELIGIBLE_CANDIDATE"
+    assert result.final_state.status == BranchStatus.FAILED

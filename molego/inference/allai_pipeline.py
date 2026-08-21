@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 from pathlib import Path
@@ -52,7 +52,12 @@ from ..design.allai_episode import (
     AllAIEpisodeResult,
     AllAIEpisodeRunner,
 )
-from ..design.allai_metrics import LillyRulesRunner, chemistry_report
+from ..design.allai_metrics import (
+    AllAITerminalGateConfig,
+    LillyRulesRunner,
+    chemistry_report,
+    terminal_gate_report,
+)
 from ..design.allai_protocol import DECISION_END, DECISION_START
 from ..design.evaluation import (
     EvaluationScheduler,
@@ -71,11 +76,15 @@ class AllAIDesignConfig:
     max_rounds: int = 8
     pocket_cutoff_A: float = 10.0
     scoring_backend: str = "vina_fixed"
+    stage4_enabled: bool = False
     targetdiff_enabled: bool = True
     reference_conformers: int = 20
     vina_box_padding_A: float = 12.0
     vina_box_minimum_size_A: float = 20.0
     response_retries: int = 1
+    terminal_gate: AllAITerminalGateConfig = field(
+        default_factory=AllAITerminalGateConfig
+    )
 
     def __post_init__(self) -> None:
         if not 1 <= self.min_rounds <= self.max_rounds <= 8:
@@ -320,19 +329,23 @@ class AllAIDesignPipeline:
             },
             schema_version="1.3",
         )
-        pocket_geometry = PocketGeometry(
-            atom_numbers=tuple(
-                Chem.GetPeriodicTable().GetAtomicNumber(str(atom["element"]).title())
-                for atom in atom_metadata
-            ),
-            coordinates=pocket_coordinates,
-            features=targetdiff_protein_features(atom_metadata),
-        )
-        refiner = Stage4StructureRefiner(
-            self.stage4_config,
-            targetdiff_backend=self.targetdiff_backend,
-            pocket=pocket_geometry,
-        )
+        refiner: Stage4StructureRefiner | None = None
+        if self.config.stage4_enabled:
+            pocket_geometry = PocketGeometry(
+                atom_numbers=tuple(
+                    Chem.GetPeriodicTable().GetAtomicNumber(
+                        str(atom["element"]).title()
+                    )
+                    for atom in atom_metadata
+                ),
+                coordinates=pocket_coordinates,
+                features=targetdiff_protein_features(atom_metadata),
+            )
+            refiner = Stage4StructureRefiner(
+                self.stage4_config,
+                targetdiff_backend=self.targetdiff_backend,
+                pocket=pocket_geometry,
+            )
 
         def evaluate(state, action, round_index):
             try:
@@ -382,6 +395,9 @@ class AllAIDesignPipeline:
             max_rounds=self.config.max_rounds,
             output_dir=output,
             response_retries=self.config.response_retries,
+            terminal_eligibility=lambda state: bool(
+                state.metadata.get("allai_terminal_gate", {}).get("eligible")
+            ),
         )
         self.stage3_evaluator.reset()
         result = runner.run(
@@ -395,9 +411,23 @@ class AllAIDesignPipeline:
                 "reference_preparation": reference_prep.to_dict(),
                 "receptor_preparation": receptor_preparation,
                 "scoring_box": {"center": box.center, "size": box.size},
-                "targetdiff_policy": "validated_backend_else_rdkit_fallback",
+                "stage4": {
+                    "enabled": self.config.stage4_enabled,
+                    "status": "ENABLED" if self.config.stage4_enabled else "SKIPPED",
+                    "reason": (
+                        None
+                        if self.config.stage4_enabled
+                        else "disabled_by_run_policy"
+                    ),
+                    "called": self.config.stage4_enabled,
+                },
+                "targetdiff_policy": (
+                    "validated_backend_else_rdkit_fallback"
+                    if self.config.stage4_enabled
+                    else "disabled_with_stage4"
+                ),
                 "targetdiff_backend_supplied": self.targetdiff_backend is not None,
-                "stage3_policy": "required_post_build_pre_stage4_hard_gate",
+                "stage3_policy": "required_post_build_structure_hard_gate",
                 "input_sha256": {
                     "protein_pdb": _sha256(Path(protein_pdb)),
                     "reference_ligand": _sha256(Path(reference_ligand)),
@@ -492,7 +522,7 @@ class AllAIDesignPipeline:
         stage3_observation = self.stage3_evaluator.evaluate(state, action, built)
         stage3_report = {
             "status": "PASSED" if stage3_observation.is_eligible else "REJECTED",
-            "policy": "required_post_build_pre_stage4_hard_gate",
+            "policy": "required_post_build_structure_hard_gate",
             "tool_results": [
                 item.to_dict() for item in stage3_observation.tool_results
             ],
@@ -506,24 +536,37 @@ class AllAIDesignPipeline:
                 rejection_codes=("STAGE3_HARD_CONSTRAINT_REJECTED",),
             )
         stage3_state = stage3_observation.child_state
-        refinement = refiner.refine(stage3_state.molecule)
-        if not refinement.accepted:
-            return AllAICandidateResult(
-                proposal_id=action.proposal_id,
-                accepted=False,
-                state=None,
-                report={
-                    "stage3": stage3_report,
-                    "refinement": refinement.to_dict(),
-                },
-                rejection_codes=("GEOMETRY_REFINEMENT_REJECTED",),
-            )
+        if not self.config.stage4_enabled:
+            refinement_report = {
+                "status": "SKIPPED",
+                "reason": "disabled_by_run_policy",
+                "called": False,
+                "coordinate_source": "stage3",
+            }
+            refined_snapshot = stage3_state.molecule
+        else:
+            if refiner is None:
+                raise RuntimeError("Stage 4 is enabled but no refiner was initialized")
+            refinement = refiner.refine(stage3_state.molecule)
+            refinement_report = refinement.to_dict()
+            if not refinement.accepted:
+                return AllAICandidateResult(
+                    proposal_id=action.proposal_id,
+                    accepted=False,
+                    state=None,
+                    report={
+                        "stage3": stage3_report,
+                        "refinement": refinement_report,
+                    },
+                    rejection_codes=("GEOMETRY_REFINEMENT_REJECTED",),
+                )
+            refined_snapshot = refinement.refined_snapshot
         candidate_state = replace(
             stage3_state,
-            molecule=refinement.refined_snapshot,
+            molecule=refined_snapshot,
             metadata={
                 **stage3_state.metadata,
-                "allai_refinement": refinement.to_dict(),
+                "allai_refinement": refinement_report,
             },
             schema_version="1.3",
         )
@@ -535,7 +578,7 @@ class AllAIDesignPipeline:
                 state=None,
                 report={
                     "stage3": stage3_report,
-                    "refinement": refinement.to_dict(),
+                    "refinement": refinement_report,
                 },
                 rejection_codes=("EXACT_REFERENCE_COPY",),
             )
@@ -554,7 +597,7 @@ class AllAIDesignPipeline:
                 report={
                     "stage3": stage3_report,
                     "meeko": prep.to_dict(),
-                    "refinement": refinement.to_dict(),
+                    "refinement": refinement_report,
                 },
                 rejection_codes=("MEEKO_PREPARATION_FAILED",),
             )
@@ -574,6 +617,7 @@ class AllAIDesignPipeline:
                     "stage3": stage3_report,
                     "pose_scoring": score.to_dict(),
                     "meeko": prep.to_dict(),
+                    "refinement": refinement_report,
                 },
                 rejection_codes=(score.error_code or "POSE_SCORE_FAILED",),
             )
@@ -594,6 +638,7 @@ class AllAIDesignPipeline:
             "sa": chemistry["sa"],
             "fixed_pose_vina": {
                 **score.to_dict(),
+                "reference_score": reference_score,
                 "delta_vs_reference": float(score.score) - reference_score,
                 "delta_semantics": "candidate_minus_reference_same_frozen_box",
             },
@@ -604,13 +649,25 @@ class AllAIDesignPipeline:
             "lipinski": chemistry["lipinski"],
             "reference": chemistry["reference"],
             "stage3": stage3_report,
-            "refinement": refinement.to_dict(),
+            "refinement": refinement_report,
             "meeko": prep.to_dict(),
             "artifact_sha256": {
                 "candidate_sdf": _sha256(sdf_path),
                 "candidate_pdbqt": prep.sha256,
             },
         }
+        terminal_gate = terminal_gate_report(
+            report,
+            config=self.config.terminal_gate,
+        )
+        report["terminal_gate"] = terminal_gate
+        candidate_state = replace(
+            candidate_state,
+            metadata={
+                **candidate_state.metadata,
+                "allai_terminal_gate": terminal_gate,
+            },
+        )
         (candidate_dir / "metrics.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
