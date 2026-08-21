@@ -619,6 +619,28 @@ MoLego-AllAI：AI 单路负责提出与选择设计，MoLego 负责确定性重�
 3. 只有 provider conformance 通过且研究者决定启用多活动分支后，才另做 episode 层的
    分支预算、恢复和 Stage 3/4 端到端实现；EXP-018 不承担该科学/产品结论。
 
+### Facts（EXP-018 Provider smoke 失败对账）
+
+- `EXP-018` 于 2026-08-21 18:10 CST 在现有 `molego` 环境正式运行。凭据由仓库外
+  auth JSON 注入，结果只记录 `credential_source=local_auth_json`，未保存凭据值或本地路径。
+- 首个 HTTP Responses POST 返回 403，runner 真实退出码为 1；8 项确定性检查均未开始，
+  WebSocket、父响应分叉和支路延续未执行。`results/EXP-018/` 已作为失败证据保留，未生成
+  或对接任何分子。
+- 失败前后环境一致：Python 3.12.13、torch 2.11.0+cu128、CUDA 12.8 可用、
+  websockets 17.0.1。另行只读诊断显示同一凭据可读取模型目录且存在精确的
+  `gpt-5.6-luna`；该事实只缩小了故障范围，不证明 Responses POST 或 WebSocket 兼容。
+
+### Interpretation（EXP-018）
+
+- 当前最小可验证假设是请求过滤层拒绝 Python 默认 User-Agent；transport 尚未显式设置
+  User-Agent。必须先用离线回归固定 HTTP/WebSocket 请求头，再以新 EXP 重试，不能覆盖
+  EXP-018 或把模型目录可读解释为完整 API 可用。
+
+### Next Actions（EXP-018）
+
+1. 为 HTTP 与 WebSocket transport 增加校验过的显式 User-Agent，并运行定向及全量回归。
+2. 申请新 EXP 进行 provider conformance 重试；成功前不启动真实口袋生成。
+
 ### Facts（AllAI Stage4-off 与批次运行时）
 
 - 在 `feature/molego-allai` 上建立五个增量保存点：`3ed11d0` 为单路 AllAI 基线，

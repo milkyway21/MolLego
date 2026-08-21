@@ -9,20 +9,20 @@
 
 ## Status
 
-- Status: Planned
-- Success flag: Pending
+- Status: Failed
+- Success flag: No
 
 ## Date
 
-- Start: TBD
-- End: TBD
+- Start: 2026-08-21 18:10:30 CST
+- End: 2026-08-21 18:10:30 CST
 
 ## Code
 
 - Repository: MolLego
 - Branch: `feature/molego-allai`
-- Commit: `b45c880` implementation baseline; actual launch HEAD is captured by `run_metadata.json`.
-- Uncommitted changes at launch: Yes；AllAI 功能分支尚未提交，并包含本 provider smoke 实现。正式运行 metadata 将保存 dirty 状态与 tracked diff/status SHA-256；不覆盖用户的 `data/contact/` 未跟踪文件。
+- Commit: `211dd182f4c282556952d6acc3cd6da96dc42747`（以 `run_metadata.json` 为准）。
+- Uncommitted changes at launch: Yes；`run_metadata.json` 保存了 status/tracked diff SHA-256。未跟踪的 `data/contact/` 未纳入实验或修改。
 
 ## Data
 
@@ -66,26 +66,26 @@ python scripts/run_allai_provider_conversation_smoke.py \
 
 | Metric | Value | Unit / definition | Notes |
 |---|---:|---|---|
-| Provider conformance checks | Pending | 8 deterministic booleans | 6 项上下文 + 模型 + reasoning，必须全部 true |
-| Structured responses | Pending | 1 HTTP + 6 WebSocket | 仅合成文本 |
+| Provider conformance checks | 0 / 8 completed | 8 deterministic booleans | 首个 HTTP POST 即失败，不能把未执行项记为 false/通过 |
+| Structured responses | 0 / 7 completed | 1 HTTP + 6 WebSocket | HTTP 返回 403；WebSocket 未启动 |
 | Scientific result | false | fixed boundary | 不支持活性、亲和力或分子质量结论 |
 
 ## Exceptions
 
-- 2026-08-21 preflight（未启动 EXP）：本机 auth JSON 存在，但 `OPENAI_API_KEY` 字段为空。runner 在创建 `results/EXP-018/` 前失败关闭；没有发送 provider 请求，也没有生成或覆盖实验结果。研究者应只在本机凭据文件中设置非空值，不要把密钥再次发送到聊天或命令行。
-
-- 运行前本机进程尚未检测到 `MOLEGO_ALLAI_API_KEY`；只有凭据在 MoLego 进程边界可读后才启动正式 run。
+- 2026-08-21 preflight（未启动 EXP）：当时本机 auth JSON 字段为空，因此 runner 在创建结果目录前失败关闭；这不是本次正式运行。
+- 2026-08-21 18:10 CST 正式运行从仓库外 auth JSON 成功注入凭据，`credential_source=local_auth_json` 且 `credential_persisted_in_results=false`。首个 HTTP Responses POST 返回 403，runner 真实退出码为 1；WebSocket、上下文和分叉检查均未执行。
+- 失败前后环境快照一致：Python 3.12.13、torch 2.11.0+cu128、CUDA 12.8 可用、websockets 17.0.1。未生成或对接分子。
 
 ## Conclusion
 
-- 已观察到的事实：Pending。
-- 本次实验是否回答了 Objective：Pending。
+- 已观察到的事实：凭据已由 MoLego 进程读取，但该请求实现的首个 HTTP Responses POST 收到 403；所有上下文检查为空。
+- 本次实验是否回答了 Objective：否；失败发生在进入对话协议检查之前。
 - 结论的证据边界：只回答该 provider 在本次时间点的 Responses HTTP/WebSocket 对话协议兼容性，不是可用性 SLA，也不验证真实 AllAI 药物设计质量。
 
 ## Next Action
 
-- 下一次实验编号（如已分配）：未分配；若本次失败，重试必须申请新 EXP。
-- 需要先解决的问题：将用户授权的 API key 安全暴露为 MoLego 运行进程的 `MOLEGO_ALLAI_API_KEY`，不得再次把 key 写入聊天、命令或仓库。
+- 下一次实验编号（如已分配）：未分配；修复后按 registry 新建重试 EXP。
+- 需要先解决的问题：补充并验证 provider 接受的安全 User-Agent 请求头；不覆盖 `results/EXP-018/`。
 
 ## Related Records
 

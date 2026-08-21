@@ -1,0 +1,16 @@
+{
+  "checks": {},
+  "created_at": "2026-08-21T10:10:30.920004+00:00",
+  "exception": {
+    "code": "403",
+    "type": "HTTPError"
+  },
+  "experiment_id": "EXP-018",
+  "limitations": [
+    "provider conformance did not complete",
+    "no molecule generation, docking, affinity or activity evaluation"
+  ],
+  "schema_version": "1.0",
+  "scientific_result": false,
+  "success": false
+}
