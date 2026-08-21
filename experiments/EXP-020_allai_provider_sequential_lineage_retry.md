@@ -9,13 +9,13 @@
 
 ## Status
 
-- Status: Planned
-- Success flag: Pending
+- Status: Failed
+- Success flag: No
 
 ## Date
 
-- Start: TBD
-- End: TBD
+- Start: 2026-08-21 18:33:08 CST
+- End: 2026-08-21 18:33:16 CST
 
 ## Code
 
@@ -59,21 +59,22 @@ python scripts/run_allai_provider_conversation_smoke.py \
 
 | Metric | Value | Definition |
 |---|---:|---|
-| Provider conformance checks | Pending | 8 deterministic booleans |
-| Structured responses | Pending | 1 HTTP + 6 sequential WebSocket |
+| Provider conformance checks | 0 / 8 completed | 聚合检查未到计算阶段 |
+| Structured responses | HTTP completed; first WebSocket failed | 收包时 1011 |
 | Scientific result | false | 固定边界 |
 
 ## Exceptions
 
-- Pending。
+- 去除 wire `stream_id` 并限制为单 in-flight 后，HTTP structured response 完成，但首个 WebSocket response 收包仍抛出 `ConnectionClosedError(code=1011)`；真实退出码 1。
+- 环境前后相同、凭据未持久化、未发送科学数据、未生成或对接分子。
 
 ## Conclusion
 
-- Pending；以结果 JSON 与真实退出码为准。
+- 单独移除非标准 multiplex 字段不足以修复 1011；本 EXP 没有完成上下文/分叉 Objective。
 
 ## Next Action
 
-- 成功后另行登记真实 DiffDynamic `test[0]` 只读映射；失败则冻结证据并继续按具体错误调整。
+- 保留 `results/EXP-020/`。本机 Codex 客户端显示 Responses WebSocket 需要版本化 beta 握手 header；增加该可审计 header 后另开 EXP。
 
 ## Related Records
 

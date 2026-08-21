@@ -666,6 +666,30 @@ MoLego-AllAI：AI 单路负责提出与选择设计，MoLego 负责确定性重�
 2. 在同一连接内顺序运行 root、independent、branch A/B 与各自 follow-up，仍用
    `previous_response_id` 验证真正的上下文分叉；另开 EXP 重试。
 
+### Facts（EXP-020 标准顺序 lineage 重试失败）
+
+- `EXP-020` 于 2026-08-21 18:33:08–18:33:16 CST 运行。请求已去除 wire
+  `stream_id`，且单 socket 只允许一个 in-flight response；HTTP structured response
+  完成后，首个 WebSocket response 收包仍抛出 `ConnectionClosedError(code=1011)`，
+  runner 退出码 1。
+- 环境前后快照一致，凭据未落盘；未发送蛋白、配体或口袋，未进行生成、重建或 docking。
+- 只读检查本机 `D:\CodexCLI\codex.exe`（`codex-cli 0.145.0`）的实现字符串，发现
+  Responses WebSocket 明确使用 `OpenAI-Beta` header，值为
+  `responses_websockets=2026-02-06`。MoLego 当前握手只发送 Authorization 与 User-Agent。
+
+### Interpretation（EXP-020）
+
+- “非标准 wire `stream_id` 是 1011 的充分根因”已被本次结果否定；标准顺序 lineage
+  仍应保留，因为它匹配 Responses client-event 契约并避免无法关联的并发 event。
+- 缺失的版本化 beta 握手 header 是目前唯一从实际可工作的本机客户端识别出的具体差异；
+  它仍需新 EXP 验证，不能在运行前宣称已解决 provider WebSocket。
+
+### Next Actions（EXP-020）
+
+1. 先用离线测试固定 `OpenAI-Beta: responses_websockets=2026-02-06`，并校验配置值不能
+   包含控制字符或 header injection。
+2. 另开 EXP 重试完整 1 HTTP + 6 WebSocket lineage conformance；成功前不运行真实口袋。
+
 ### Facts（AllAI Stage4-off 与批次运行时）
 
 - 在 `feature/molego-allai` 上建立五个增量保存点：`3ed11d0` 为单路 AllAI 基线，

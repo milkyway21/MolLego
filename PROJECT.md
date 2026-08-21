@@ -171,6 +171,7 @@ EXP-015 使用随机初始化模型和短时参数更新，只测工程吞吐。
 | 017 | completed | 现有 `molego` 环境内 Vina fixed `score()`、Meeko、Lilly `iwdemerit` 组件及 torch/RDKit 版本兼容性通过；仅合成工程 fixture |
 | 018 | failed | 凭据已安全注入，但首个 HTTP Responses POST 返回 403；0/8 检查完成，WebSocket 未启动，失败证据保留 |
 | 019 | failed | 显式 User-Agent 后 HTTP structured response 完成；WebSocket 收包以 1011 关闭，聚合上下文检查未完成 |
+| 020 | failed | 标准顺序 lineage wire 仍在首个 WebSocket 收包时 1011；本机 Codex 显示缺少版本化 beta 握手 header |
 
 下一 EXP 编号不得在本文件中预分配；实际运行前按 `AGENTS.md` 检查 registry、日志、配置和结果目录，避免并发占号。
 
@@ -226,6 +227,7 @@ EXP-015 使用随机初始化模型和短时参数更新，只测工程吞吐。
 - 当前最终工程验证：`pytest -q tests` 为 `434 passed in 6.04s`；`compileall`、两个 CLI `--help` 与 `git diff --check` 均须在交付前保持退出码 0。普通测试不构成真实分子生成或科学结果。
 - `EXP-018` 已从本地 auth JSON 安全注入凭据并运行；首个 HTTP Responses POST 返回 403，真实退出码 1，`results/EXP-018/` 已冻结为失败证据。只读诊断确认同一凭据可以读取模型目录且目录包含 `gpt-5.6-luna`，因此下一步是以显式安全 User-Agent 修复请求兼容性，并在新 EXP 重试。
 - `EXP-019` 验证显式 User-Agent 已使 HTTP Responses strict-schema 调用完成，但 WebSocket 收包以 1011 关闭。当前最小修复方向是移除非标准 wire `stream_id`，使用与 HTTP 同形的 `response.create` 和 `previous_response_id`，在单连接内顺序维护本地 lane 标签；该推断仍须新 EXP 验证。
+- `EXP-020` 去除 wire `stream_id` 后仍以相同 1011 失败，说明该变化单独不足以修复 provider。只读检查本机 `codex-cli 0.145.0` 显示 Responses WebSocket 握手包含 `OpenAI-Beta: responses_websockets=2026-02-06`，而 MoLego 尚未发送；下一次只验证这个具体差异。
 - provider 对话重试成功前不启动真实 DiffDynamic 数据 smoke、第一个分子或 seed 42/43 的两个 10 分子批次；这些后续运行都必须各自申请新 EXP，不得预占编号或覆盖失败证据。
 
 ## 8. 事实来源速查
@@ -249,7 +251,7 @@ EXP-015 使用随机初始化模型和短时参数更新，只测工程吞吐。
 
 ## 9. 维护
 
-- 最近更新：2026-08-21（EXP-019 HTTP 已通过而 WebSocket 1011；证据已保留，等待以新 EXP 验证标准顺序 lineage wire）。
+- 最近更新：2026-08-21（EXP-020 标准顺序 wire 仍 1011；证据已保留，下一步验证缺失的 Responses WebSocket beta header）。
 - 本文件只写动态事实与下一决策点；稳定执行规则只写入 `AGENTS.md`。
 - 状态变化时，先更新 §1 和相关证据章节；不得用计划替代已完成证据。
 - 下次检查：研究者决定 XP/SEA pilot 与几何弱监督基线训练的先后顺序时。

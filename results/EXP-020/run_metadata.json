@@ -1,0 +1,15 @@
+{
+  "command": "python scripts/run_allai_provider_conversation_smoke.py --exp-id EXP-020 --auth-json <redacted-local-path>",
+  "config": "configs/experiments/exp_020_allai_provider_conversation_smoke.yaml",
+  "credential_persisted_in_results": false,
+  "credential_source": "local_auth_json",
+  "environment_unchanged_during_smoke": true,
+  "experiment_id": "EXP-020",
+  "git": {
+    "commit": "c0ed3b7a07a0eec42cb0ec3a168dc906331f94c2",
+    "status_sha256": "903886acf5a7a161fdb234194044b29fd5237c8ddaf14a43129be75411298e8d",
+    "tracked_diff_sha256": "9553d944c9421a9f3d9c6257ac72e9f94c815c6f265a76a9545cbce041a76e2b",
+    "uncommitted_changes": true
+  },
+  "status": "failed"
+}
