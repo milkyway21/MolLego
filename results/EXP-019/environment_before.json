@@ -1,0 +1,11 @@
+{
+  "capture": "before_provider_smoke",
+  "captured_at": "2026-08-21T10:24:41.459920+00:00",
+  "conda_environment": "molego",
+  "cuda_available": true,
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.13",
+  "torch": "2.11.0+cu128",
+  "torch_cuda_build": "12.8",
+  "websockets": "17.0.1"
+}

@@ -9,13 +9,13 @@
 
 ## Status
 
-- Status: Planned
-- Success flag: Pending
+- Status: Failed
+- Success flag: No
 
 ## Date
 
-- Start: TBD
-- End: TBD
+- Start: 2026-08-21 18:24:41 CST
+- End: 2026-08-21 18:24:49 CST
 
 ## Code
 
@@ -60,21 +60,22 @@ python scripts/run_allai_provider_conversation_smoke.py \
 
 | Metric | Value | Definition |
 |---|---:|---|
-| Provider conformance checks | Pending | 8 deterministic booleans |
-| Structured responses | Pending | 1 HTTP + 6 WebSocket |
+| Provider conformance checks | 0 / 8 completed | 聚合检查只在七次 response 全部返回后计算 |
+| Structured responses | HTTP completed; WebSocket failed | HTTP 先完成，随后 WebSocket 收包时以 1011 关闭 |
 | Scientific result | false | 固定边界；不支持分子/亲和力结论 |
 
 ## Exceptions
 
-- Pending。
+- 显式 User-Agent 使首个 HTTP Responses strict-schema 调用越过 EXP-018 的 403；随后 WebSocket 在收包阶段抛出 `ConnectionClosedError(code=1011)`，runner 真实退出码 1。
+- 失败前后环境快照一致；凭据从本地 auth JSON 注入且未持久化。没有发送口袋/配体，没有生成或对接分子。
 
 ## Conclusion
 
-- Pending；只有结果 JSON 与真实退出码一致后才更新。
+- 本次没有回答完整 Objective。它证明 HTTP 请求兼容修复有效，但当前 WebSocket wire shape 未通过 provider。
 
 ## Next Action
 
-- 成功后另行登记真实 DiffDynamic `test[0]` 只读映射 smoke；失败则保留证据并另开 EXP。
+- 保留 `results/EXP-019/`。按 Responses WebSocket client-event 契约去除非标准 wire `stream_id`，在同一连接内顺序验证独立对话与 lineage 分叉，然后另开 EXP 重试。
 
 ## Related Records
 

@@ -641,6 +641,31 @@ MoLego-AllAI：AI 单路负责提出与选择设计，MoLego 负责确定性重�
 1. 为 HTTP 与 WebSocket transport 增加校验过的显式 User-Agent，并运行定向及全量回归。
 2. 申请新 EXP 进行 provider conformance 重试；成功前不启动真实口袋生成。
 
+### Facts（EXP-019 Provider smoke 重试失败）
+
+- `EXP-019` 于 2026-08-21 18:24:41–18:24:49 CST 在同一 `molego` 环境运行。
+  显式 `MoLego/0.1` User-Agent 后，HTTP Responses strict-schema 调用已完成；随后
+  WebSocket 收包抛出 `ConnectionClosedError(code=1011)`，真实退出码为 1。
+- 聚合的 8 项 conformance 检查只在全部七个 response 返回后计算，因此结果中的空
+  `checks` 不能解释为 8 项具体检查均执行失败。WebSocket 分叉/延续尚未得到结果。
+- 运行前后环境快照一致，凭据未写入证据；没有发送蛋白、配体或口袋，没有生成、重建、
+  评分或对接分子。`results/EXP-019/` 保留为失败证据。
+
+### Interpretation（EXP-019）
+
+- HTTP 从 403 变为完成，支持“显式 User-Agent 修复了 HTTP 请求过滤兼容性”。
+- 当前 Responses WebSocket 实现在 `response.create` 顶层加入了本地 `stream_id` 并允许
+  多路同时 in-flight；官方 Responses WebSocket 说明使用与 HTTP 同形的请求 body 和
+  `previous_response_id`，client-event schema 未列出该 `stream_id`。结合 1011 时点，
+  非标准 wire multiplex 是当前最可信、但尚未被 provider 重试验证的根因假设。
+
+### Next Actions（EXP-019）
+
+1. 以离线回归固定标准 wire：不发送 `stream_id`，同一 socket 一次只允许一个 response；
+   lane ID 仅在本地审计使用。
+2. 在同一连接内顺序运行 root、independent、branch A/B 与各自 follow-up，仍用
+   `previous_response_id` 验证真正的上下文分叉；另开 EXP 重试。
+
 ### Facts（AllAI Stage4-off 与批次运行时）
 
 - 在 `feature/molego-allai` 上建立五个增量保存点：`3ed11d0` 为单路 AllAI 基线，
