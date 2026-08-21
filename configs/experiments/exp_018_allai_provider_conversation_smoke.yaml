@@ -8,6 +8,7 @@ provider:
   model: gpt-5.6-luna
   reasoning_effort: max
   api_key_env: MOLEGO_ALLAI_API_KEY
+  auth_json_field: OPENAI_API_KEY
   store: false
   timeout_seconds: 120.0
   max_output_tokens: 2048

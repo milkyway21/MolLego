@@ -117,6 +117,34 @@ def _load_config(exp_id: str) -> tuple[Any, MappingJSON, Path]:
     return config_object, config, path
 
 
+def _configure_credential(
+    config: MappingJSON,
+    auth_json: str | None,
+) -> str:
+    """Expose a local auth field to this process without persisting its value."""
+
+    provider = config.get("provider")
+    if not isinstance(provider, dict):
+        raise RuntimeError("provider configuration must be an object")
+    api_key_env = str(provider["api_key_env"])
+    if os.environ.get(api_key_env):
+        return "environment_variable"
+    if auth_json is None:
+        raise RuntimeError("configured MoLego provider API key is unavailable")
+    path = Path(auth_json).expanduser().resolve(strict=True)
+    if path.stat().st_size > 1024 * 1024:
+        raise RuntimeError("credential JSON is unexpectedly large")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise RuntimeError("credential JSON must contain an object")
+    field_name = str(provider.get("auth_json_field", "OPENAI_API_KEY"))
+    value = payload.get(field_name)
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError("configured credential JSON field is unavailable")
+    os.environ[api_key_env] = value.strip()
+    return "local_auth_json"
+
+
 def _run(config: MappingJSON) -> MappingJSON:
     provider = config["provider"]
     if not isinstance(provider, dict):
@@ -181,12 +209,18 @@ def _run(config: MappingJSON) -> MappingJSON:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--exp-id", required=True)
+    parser.add_argument(
+        "--auth-json",
+        default=None,
+        help="Local untracked credential JSON; its path/value are not persisted",
+    )
     args = parser.parse_args()
     exp_id = args.exp_id.strip().upper()
     if exp_id != REGISTERED_EXP_ID:
         raise ValueError(f"this runner is registered only for {REGISTERED_EXP_ID}")
     require_registered_experiment(exp_id)
     config_object, config, config_path = _load_config(exp_id)
+    credential_source = _configure_credential(config, args.auth_json)
 
     output_dir = resolve_run_dir(exp_id, create=True)
     evidence_path = output_dir / "smoke_allai_provider_conversation.json"
@@ -231,13 +265,13 @@ def main() -> None:
         "experiment_id": exp_id,
         "command": (
             "python scripts/run_allai_provider_conversation_smoke.py "
-            f"--exp-id {exp_id}"
+            f"--exp-id {exp_id} --auth-json <redacted-local-path>"
         ),
         "config": str(config_path.relative_to(ROOT)),
         "status": status,
         "git": _git_snapshot(),
         "environment_unchanged_during_smoke": comparable_before == comparable_after,
-        "credential_source": "environment_variable",
+        "credential_source": credential_source,
         "credential_persisted_in_results": False,
     }
     _atomic_json(output_dir / "run_metadata.json", metadata)
