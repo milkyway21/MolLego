@@ -1,0 +1,9 @@
+{
+  "command": "python scripts/run_allai_toolchain_smoke.py --exp-id EXP-017",
+  "config": "configs/experiments/exp_017_allai_toolchain_smoke.yaml",
+  "environment_unchanged_during_smoke": true,
+  "experiment_id": "EXP-017",
+  "git_commit": "4a426547385337dd3b247da6543939a52b38dbee",
+  "status": "completed",
+  "uncommitted_changes": true
+}

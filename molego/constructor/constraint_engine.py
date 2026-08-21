@@ -70,14 +70,18 @@ class ValenceChecker:
         violations = []
         bond_counts = {}
         for a1, a2, order in bonds:
-            bond_counts[a1] = bond_counts.get(a1, 0) + order
-            bond_counts[a2] = bond_counts.get(a2, 0) + order
+            # Protocol bond order 4 is an aromatic marker, not a quadruple bond.
+            valence_order = 1.5 if order == 4 else order
+            bond_counts[a1] = bond_counts.get(a1, 0.0) + valence_order
+            bond_counts[a2] = bond_counts.get(a2, 0.0) + valence_order
 
         for i, atype in enumerate(atom_types):
             max_val = cls.MAX_VALENCES.get(atype, 4)
             current_val = bond_counts.get(i, 0)
             if current_val > max_val:
-                violations.append(f"Atom {i} (type {atype}): valence {current_val} > max {max_val}")
+                violations.append(
+                    f"Atom {i} (type {atype}): valence {current_val:g} > max {max_val}"
+                )
         return violations
 
 

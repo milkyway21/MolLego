@@ -11,6 +11,7 @@ import pytest
 from molego.planner.openai_transport import (
     OpenAICompatibleTransport,
     PocketPromptV1,
+    StructuredProviderResponse,
 )
 
 
@@ -80,6 +81,168 @@ def test_responses_surface_uses_strict_schema_and_store_false(monkeypatch):
     assert body["text"]["format"]["schema"]["additionalProperties"] is False
     assert timeout > 0
     assert "do-not-log" not in json.dumps(transport.request_log)
+    assert "/v1" not in json.dumps(transport.request_log)
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "file:///tmp/provider",
+        "https://user:secret@provider.example/v1",
+        "https://provider.example/v1?tenant=secret",
+        "http://provider.example/v1",
+    ],
+)
+def test_provider_url_rejects_unsafe_forms_by_default(base_url):
+    with pytest.raises(ValueError):
+        OpenAICompatibleTransport(
+            base_url=base_url,
+            model="test-model",
+            api_key_env="MOLEGO_TEST_API_KEY",
+        )
+
+
+def test_provider_url_allows_loopback_http_or_explicit_override():
+    loopback = OpenAICompatibleTransport(
+        base_url="http://127.0.0.1:8000/v1",
+        model="test-model",
+        api_key_env="MOLEGO_TEST_API_KEY",
+    )
+    explicit = OpenAICompatibleTransport(
+        base_url="http://provider.example/v1",
+        model="test-model",
+        api_key_env="MOLEGO_TEST_API_KEY",
+        allow_insecure_http=True,
+    )
+
+    assert loopback.base_url == "http://127.0.0.1:8000/v1"
+    assert explicit.base_url == "http://provider.example/v1"
+
+
+def test_structured_request_uses_caller_prompt_schema_and_name(monkeypatch):
+    monkeypatch.setenv("MOLEGO_TEST_API_KEY", "do-not-log")
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        return _Response({
+            "output": [{"content": [{"type": "output_text", "text": '{"ok":true}'}]}]
+        })
+
+    transport = OpenAICompatibleTransport(
+        base_url="https://provider.example/v1",
+        model="test-model",
+        api_key_env="MOLEGO_TEST_API_KEY",
+        opener=opener,
+    )
+    schema = {
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"],
+        "additionalProperties": False,
+    }
+
+    assert transport.request_structured(
+        "decide", "EXACT_CALLER_PROMPT", schema, "molego_allai_test"
+    ) == {"ok": True}
+    body = json.loads(calls[0].data)
+    assert body["input"][0]["content"][0]["text"] == "EXACT_CALLER_PROMPT"
+    assert body["text"]["format"]["name"] == "molego_allai_test"
+    assert body["text"]["format"]["schema"] == schema
+
+
+def test_stateful_responses_request_carries_parent_and_returns_response_id(
+    monkeypatch,
+):
+    monkeypatch.setenv("MOLEGO_TEST_API_KEY", "do-not-log")
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        return _Response({
+            "id": "resp_child_private",
+            "model": "gpt-5.6-luna-2026-07-30",
+            "reasoning": {"effort": "max"},
+            "usage": {"input_tokens": 17, "output_tokens": 9},
+            "output": [{
+                "content": [{"type": "output_text", "text": '{"ok":true}'}]
+            }],
+        })
+
+    transport = OpenAICompatibleTransport(
+        base_url="https://provider.example/v1",
+        model="gpt-5.6-luna",
+        api_key_env="MOLEGO_TEST_API_KEY",
+        reasoning_effort="max",
+        max_output_tokens=2048,
+        opener=opener,
+    )
+    schema = {
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"],
+        "additionalProperties": False,
+    }
+
+    result = transport.request_structured_with_state(
+        "provider_smoke",
+        "Return the inherited context marker.",
+        schema,
+        "molego_provider_smoke_v1",
+        previous_response_id="resp_parent_private",
+        store=True,
+    )
+
+    assert result == StructuredProviderResponse(
+        response_id="resp_child_private",
+        payload={"ok": True},
+        model="gpt-5.6-luna-2026-07-30",
+        usage={"input_tokens": 17, "output_tokens": 9},
+        reasoning={"effort": "max"},
+    )
+    body = json.loads(calls[0].data)
+    assert body["previous_response_id"] == "resp_parent_private"
+    assert body["store"] is True
+    assert body["reasoning"] == {"effort": "max"}
+    assert body["max_output_tokens"] == 2048
+    serialized_log = json.dumps(transport.request_log)
+    assert "resp_parent_private" not in serialized_log
+    assert "resp_child_private" not in serialized_log
+
+
+def test_stateful_responses_request_requires_response_id(monkeypatch):
+    monkeypatch.setenv("MOLEGO_TEST_API_KEY", "secret")
+    transport = OpenAICompatibleTransport(
+        base_url="https://provider.example/v1",
+        model="gpt-5.6-luna",
+        api_key_env="MOLEGO_TEST_API_KEY",
+        opener=lambda *_args, **_kwargs: _Response({
+            "output": [{
+                "content": [{"type": "output_text", "text": '{"ok":true}'}]
+            }]
+        }),
+    )
+    schema = {
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"],
+        "additionalProperties": False,
+    }
+
+    with pytest.raises(RuntimeError, match="response id"):
+        transport.request_structured_with_state(
+            "provider_smoke", "prompt", schema, "provider_smoke_v1"
+        )
+
+
+def test_reasoning_effort_is_strictly_validated():
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        OpenAICompatibleTransport(
+            base_url="https://provider.example/v1",
+            model="gpt-5.6-luna",
+            api_key_env="MOLEGO_TEST_API_KEY",
+            reasoning_effort="maximum",
+        )
 
 
 def test_chat_fallback_is_local_and_configurable(monkeypatch):

@@ -292,7 +292,7 @@ class TestMolecularActionContract:
         )
         assert MolecularAction.from_dict(action.to_dict()) == action
 
-    def test_v12_fusion_requires_and_round_trips_explicit_fragment_edge(self):
+    def test_current_schema_fusion_round_trips_explicit_fragment_edge(self):
         action = MolecularAction(
             proposal_id="P_FUSE",
             branch_id="B00",
@@ -306,7 +306,7 @@ class TestMolecularActionContract:
         restored = MolecularAction.from_dict(action.to_dict())
 
         assert restored.fragment_ring_atoms == (2, 3)
-        assert restored.schema_version == "1.2"
+        assert restored.schema_version == "1.3"
 
     def test_v11_fusion_rejects_implicit_fragment_edge(self):
         with pytest.raises(ProtocolValidationError, match="fragment_ring_atoms"):

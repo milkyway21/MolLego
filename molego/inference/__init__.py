@@ -4,10 +4,18 @@ from .design_pipeline import (
     make_local_ar_backend_factory,
     pocket_context_from_world_model,
 )
+from .allai_pipeline import (
+    AllAIDesignConfig,
+    AllAIDesignPipeline,
+    DeterministicAllAIMockTransport,
+)
 
 __all__ = [
     "InferencePipeline",
     "AutoregressiveDesignPipeline",
     "make_local_ar_backend_factory",
     "pocket_context_from_world_model",
+    "AllAIDesignConfig",
+    "AllAIDesignPipeline",
+    "DeterministicAllAIMockTransport",
 ]

@@ -3,15 +3,32 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from ..core.fragment_token import ChemicalAction
 from ..design.protocol import BranchDecisionType, GraphOperation, PlacementMode
+
+
+_REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
+
+
+@dataclass(frozen=True)
+class StructuredProviderResponse:
+    """Structured model output plus opaque Responses lineage metadata."""
+
+    response_id: str | None
+    payload: Mapping[str, Any]
+    model: str | None
+    usage: Mapping[str, Any]
+    reasoning: Mapping[str, Any] = field(default_factory=dict)
 
 
 class PocketPromptV1:
@@ -140,10 +157,14 @@ class OpenAICompatibleTransport:
         max_retries: int = 1,
         max_request_bytes: int = 4_000_000,
         max_response_bytes: int = 4_000_000,
+        allow_insecure_http: bool = False,
+        reasoning_effort: str | None = None,
+        max_output_tokens: int | None = None,
         opener: Callable[..., Any] | None = None,
     ) -> None:
-        if not base_url.startswith(("https://", "http://")):
-            raise ValueError("base_url must be an HTTP(S) URL")
+        base_url = _validate_base_url(
+            base_url, allow_insecure_http=allow_insecure_http
+        )
         if not model or not api_key_env:
             raise ValueError("model and api_key_env are required")
         if timeout_seconds <= 0 or timeout_seconds > 300:
@@ -152,6 +173,12 @@ class OpenAICompatibleTransport:
             raise ValueError("max_retries must be in [0, 3]")
         if min(max_request_bytes, max_response_bytes) < 64:
             raise ValueError("request/response limits must be at least 64 bytes")
+        if reasoning_effort is not None and reasoning_effort not in _REASONING_EFFORTS:
+            raise ValueError(
+                "reasoning_effort must be one of none/low/medium/high/xhigh/max"
+            )
+        if max_output_tokens is not None and not 1 <= max_output_tokens <= 128_000:
+            raise ValueError("max_output_tokens must be in [1, 128000]")
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key_env = api_key_env
@@ -160,6 +187,8 @@ class OpenAICompatibleTransport:
         self.max_retries = max_retries
         self.max_request_bytes = max_request_bytes
         self.max_response_bytes = max_response_bytes
+        self.reasoning_effort = reasoning_effort
+        self.max_output_tokens = max_output_tokens
         self._opener = opener or urlopen
         self.request_log: list[dict[str, Any]] = []
 
@@ -171,21 +200,107 @@ class OpenAICompatibleTransport:
             )
         prompt = PocketPromptV1.render(payload)
         schema = planner_response_schema(phase)
+        return self._request_prompt(
+            phase, prompt, schema, f"molego_{phase}_v1", api_key
+        )
+
+    def request_structured(
+        self,
+        phase: str,
+        prompt: str,
+        schema: Mapping[str, Any],
+        schema_name: str,
+    ) -> Mapping[str, Any]:
+        """Send a caller-rendered strict prompt without provider-side state."""
+
+        api_key = os.environ.get(self.api_key_env)
+        if not api_key:
+            raise RuntimeError(
+                f"API key environment variable {self.api_key_env!r} is not set"
+            )
+        if not prompt or not schema_name:
+            raise ValueError("prompt and schema_name are required")
+        return self._request_prompt(phase, prompt, schema, schema_name, api_key)
+
+    def request_structured_with_state(
+        self,
+        phase: str,
+        prompt: str,
+        schema: Mapping[str, Any],
+        schema_name: str,
+        *,
+        previous_response_id: str | None = None,
+        store: bool = False,
+    ) -> StructuredProviderResponse:
+        """Send a Responses-only request and expose its opaque lineage ID.
+
+        This opt-in method is intended for bounded provider conformance tests and
+        future branch-local sessions. The ordinary AllAI path remains stateless.
+        """
+
+        api_key = os.environ.get(self.api_key_env)
+        if not api_key:
+            raise RuntimeError(
+                f"API key environment variable {self.api_key_env!r} is not set"
+            )
+        if not prompt or not schema_name:
+            raise ValueError("prompt and schema_name are required")
+        _validate_response_id(previous_response_id)
+        result = self._call(
+            "responses",
+            phase,
+            prompt,
+            schema,
+            api_key,
+            schema_name,
+            previous_response_id=previous_response_id,
+            store=store,
+            include_state=True,
+        )
+        assert isinstance(result, StructuredProviderResponse)
+        if result.response_id is None:
+            raise RuntimeError("provider response is missing a response id")
+        return result
+
+    def _request_prompt(
+        self,
+        phase: str,
+        prompt: str,
+        schema: Mapping[str, Any],
+        schema_name: str,
+        api_key: str,
+    ) -> Mapping[str, Any]:
         try:
-            return self._call("responses", phase, prompt, schema, api_key)
+            return self._call(
+                "responses", phase, prompt, schema, api_key, schema_name
+            )
         except HTTPError as exc:
             if not (
                 self.allow_chat_fallback and exc.code in {400, 404, 405, 501}
             ):
                 raise RuntimeError(f"provider HTTP error: {exc.code}") from exc
-        return self._call("chat/completions", phase, prompt, schema, api_key)
+        return self._call(
+            "chat/completions", phase, prompt, schema, api_key, schema_name
+        )
 
-    def _call(self, surface, phase, prompt, schema, api_key):
-        name = f"molego_{phase}_v1"
+    def _call(
+        self,
+        surface,
+        phase,
+        prompt,
+        schema,
+        api_key,
+        schema_name=None,
+        *,
+        previous_response_id=None,
+        store=None,
+        include_state=False,
+    ):
+        name = schema_name or f"molego_{phase}_v1"
         if surface == "responses":
             body = {
                 "model": self.model,
-                "store": False,
+                "store": False if store is None else store,
                 "input": [{"role": "user", "content": [
                     {"type": "input_text", "text": prompt}
                 ]}],
@@ -194,6 +309,12 @@ class OpenAICompatibleTransport:
                     "strict": True, "schema": schema,
                 }},
             }
+            if previous_response_id is not None:
+                body["previous_response_id"] = previous_response_id
+            if self.reasoning_effort is not None:
+                body["reasoning"] = {"effort": self.reasoning_effort}
+            if self.max_output_tokens is not None:
+                body["max_output_tokens"] = self.max_output_tokens
         else:
             body = {
                 "model": self.model,
@@ -202,6 +323,10 @@ class OpenAICompatibleTransport:
                     "name": name, "strict": True, "schema": schema,
                 }},
             }
+            if self.reasoning_effort is not None:
+                body["reasoning_effort"] = self.reasoning_effort
+            if self.max_output_tokens is not None:
+                body["max_completion_tokens"] = self.max_output_tokens
         encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
         if len(encoded) > self.max_request_bytes:
             raise RuntimeError("provider request is too large")
@@ -218,7 +343,7 @@ class OpenAICompatibleTransport:
         request_metadata = {
             "phase": phase,
             "surface": surface,
-            "url": url,
+            "provider_host": urlsplit(self.base_url).hostname,
             "request_bytes": len(encoded),
             "request_sha256": hashlib.sha256(encoded).hexdigest(),
         }
@@ -236,7 +361,8 @@ class OpenAICompatibleTransport:
                     "http_status": http_status,
                     "response_bytes": len(raw),
                 })
-                return self._extract(surface, raw)
+                result = self._extract_provider_response(surface, raw)
+                return result if include_state else result.payload
             except HTTPError as exc:
                 self.request_log.append({
                     **request_metadata,
@@ -254,7 +380,9 @@ class OpenAICompatibleTransport:
         raise RuntimeError("provider request failed")
 
     @staticmethod
-    def _extract(surface: str, raw: bytes) -> Mapping[str, Any]:
+    def _extract_provider_response(
+        surface: str, raw: bytes
+    ) -> StructuredProviderResponse:
         try:
             envelope = json.loads(raw)
             if surface == "responses":
@@ -271,4 +399,74 @@ class OpenAICompatibleTransport:
             raise RuntimeError("provider returned an invalid structured response") from exc
         if not isinstance(result, dict):
             raise RuntimeError("provider structured response must be an object")
-        return result
+        response_id = envelope.get("id")
+        model = envelope.get("model")
+        usage = envelope.get("usage", {})
+        reasoning = envelope.get("reasoning", {})
+        if reasoning is None:
+            reasoning = {}
+        if response_id is not None and not isinstance(response_id, str):
+            raise RuntimeError("provider returned an invalid response id")
+        if model is not None and not isinstance(model, str):
+            raise RuntimeError("provider returned an invalid model identifier")
+        if not isinstance(usage, Mapping):
+            raise RuntimeError("provider returned invalid usage metadata")
+        if not isinstance(reasoning, Mapping):
+            raise RuntimeError("provider returned invalid reasoning metadata")
+        return StructuredProviderResponse(
+            response_id=response_id,
+            payload=result,
+            model=model,
+            usage=dict(usage),
+            reasoning=dict(reasoning),
+        )
+
+    @staticmethod
+    def _extract(surface: str, raw: bytes) -> Mapping[str, Any]:
+        """Backward-compatible structured-payload extractor."""
+
+        return OpenAICompatibleTransport._extract_provider_response(
+            surface, raw
+        ).payload
+
+
+def _validate_base_url(base_url: str, *, allow_insecure_http: bool) -> str:
+    """Validate a provider URL before an API credential can be sent to it."""
+
+    try:
+        parsed = urlsplit(base_url)
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("base_url is not a valid HTTP(S) URL") from exc
+    if parsed.scheme not in {"https", "http"} or not parsed.hostname:
+        raise ValueError("base_url must be an HTTP(S) URL with a host")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("base_url must not contain embedded credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("base_url must not contain a query or fragment")
+    if parsed.scheme == "http" and not (
+        allow_insecure_http or _is_loopback_host(parsed.hostname)
+    ):
+        raise ValueError(
+            "plain HTTP is allowed only for loopback hosts unless "
+            "allow_insecure_http=True"
+        )
+    return base_url.rstrip("/")
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _validate_response_id(response_id: str | None) -> None:
+    if response_id is None:
+        return
+    if not isinstance(response_id, str) or not 1 <= len(response_id) <= 512:
+        raise ValueError("previous_response_id must be a non-empty bounded string")
+    if any(ord(character) < 32 for character in response_id):
+        raise ValueError("previous_response_id must not contain control characters")

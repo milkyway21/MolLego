@@ -1,0 +1,9 @@
+{
+  "dependency_versions_match": true,
+  "lilly_invocation": true,
+  "meeko_ligand_pdbqt": true,
+  "rdkit_preserved": true,
+  "torch_build_preserved": true,
+  "torch_cuda_build_preserved": true,
+  "vina_fixed_score": true
+}

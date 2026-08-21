@@ -5,6 +5,10 @@ pytorch-lightning>=2.1.0
 
 # Chemistry
 rdkit>=2023.9.1
+vina==1.2.7
+meeko==0.7.1
+gemmi==0.7.5  # Meeko 0.7.1 imports gemmi but does not declare it
+websockets>=12.0,<18.0  # Responses WebSocket provider branching
 
 # Configuration
 hydra-core>=1.3.0

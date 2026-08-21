@@ -1,0 +1,22 @@
+experiment_id: EXP-016
+seed: 42
+scientific_result: false
+environment:
+  conda_name: molego
+  expected_torch: 2.11.0+cu128
+  expected_torch_cuda: '12.8'
+  expected_rdkit: 2026.03.4
+dependencies:
+  vina: 1.2.7
+  meeko: 0.7.1
+  gemmi: 0.7.5
+  lilly_medchem_rules: 1.0.1
+checks:
+  preserve_torch_build: true
+  preserve_rdkit_version: true
+  vina_fixed_score_only: true
+  meeko_ligand_pdbqt: true
+  lilly_invocation: true
+output:
+  run_dir: results/EXP-016
+  evidence: results/EXP-016/smoke_allai_toolchain.json

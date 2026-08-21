@@ -30,6 +30,7 @@ from molego import (
 from molego.utils.logging_utils import get_logger, log_model_summary
 from molego.utils.paths import (
     default_data_dir,
+    require_registered_experiment,
     resolve_checkpoint_dir,
     resolve_run_dir,
 )
@@ -872,8 +873,10 @@ def infer(args):
 
 def design(args):
     """Run the model-independent autoregressive design episode."""
-    logger.info("=== MoLego Autoregressive Design ===")
+    logger.info("=== MoLego Design ===")
     config = load_config(args.config)
+    if args.design_mode == "allai":
+        return _design_allai(args, config)
     backend_config = config.get("planner_backend", {})
     if backend_config.get("name", "local_ar") != "local_ar":
         raise ValueError(
@@ -1051,6 +1054,122 @@ def design(args):
         )
 
 
+def _design_allai(args, config):
+    """Run the AI-owned branch without constructing learned Stage 1/2/3 models."""
+
+    if not args.exp_id:
+        raise ValueError("AllAI inference requires a registered --exp-id")
+    require_registered_experiment(args.exp_id)
+    if not args.reference_ligand:
+        raise ValueError("AllAI requires --reference-ligand")
+    if Path(args.pocket_pdb).suffix.lower() != ".pdb":
+        raise ValueError("AllAI requires a protein .pdb for complete-residue clipping")
+    if args.initial_smiles:
+        raise ValueError(
+            "AllAI requires positioned --seed-ligand instead of --initial-smiles"
+        )
+    if args.objective_mode == "custom" and not args.custom_objective:
+        raise ValueError("custom objective mode requires --custom-objective")
+
+    from molego.inference.allai_pipeline import (
+        AllAIDesignConfig,
+        AllAIDesignPipeline,
+        DeterministicAllAIMockTransport,
+    )
+    from molego.constructor.structure_refiner import Stage4RefinementConfig
+    from molego.constructor.constraint_engine import (
+        ConstraintConfig,
+        GeometryEnergyConstraintEngine,
+    )
+    from molego.planner.openai_transport import OpenAICompatibleTransport
+
+    allai_config = config.get("design", {}).get("allai", {})
+    runtime_config = AllAIDesignConfig(
+        min_rounds=int(allai_config.get("min_rounds", 4)),
+        max_rounds=int(allai_config.get("max_rounds", 8)),
+        pocket_cutoff_A=float(allai_config.get("pocket_cutoff_A", 10.0)),
+        scoring_backend=args.pose_scoring_backend
+        or str(allai_config.get("scoring_backend", "vina_fixed")),
+        targetdiff_enabled=bool(allai_config.get("targetdiff_enabled", True)),
+        reference_conformers=int(allai_config.get("reference_conformers", 20)),
+        vina_box_padding_A=float(allai_config.get("vina_box_padding_A", 12.0)),
+        vina_box_minimum_size_A=float(
+            allai_config.get("vina_box_minimum_size_A", 20.0)
+        ),
+        response_retries=int(allai_config.get("response_retries", 1)),
+    )
+    if args.allai_mock:
+        logger.warning(
+            "Using deterministic AllAI mock transport; outputs are engineering "
+            "fixtures and not scientific designs"
+        )
+        transport = DeterministicAllAIMockTransport()
+    else:
+        if not args.ai_model:
+            raise ValueError("AllAI provider mode requires --ai-model")
+        transport = OpenAICompatibleTransport(
+            base_url=args.ai_base_url,
+            model=args.ai_model,
+            api_key_env=args.ai_api_key_env,
+            allow_chat_fallback=not args.no_chat_fallback,
+            timeout_seconds=float(args.ai_timeout_seconds),
+            max_retries=1,
+            allow_insecure_http=args.ai_allow_insecure_http,
+        )
+
+    objective_descriptions = {
+        "reference_druglike": (
+            "Design a drug-like molecule expected to outperform the learn-only "
+            "reference under the same fixed-pose evidence, without copying it."
+        ),
+        "high_affinity": (
+            "Prioritize high-affinity fixed-pose interaction evidence while "
+            "retaining deterministic chemistry and geometry validity."
+        ),
+        "custom": args.custom_objective or "",
+    }
+    objective = {
+        "mode": args.objective_mode,
+        "description": objective_descriptions[args.objective_mode],
+        "custom_requirements": args.custom_objective or "",
+        "decision_owner": "AI",
+        "scientific_claim_policy": "scores_are_evidence_not_measured_affinity",
+    }
+    episode_dir = (
+        resolve_run_dir(args.exp_id, create=True) / "episodes" / args.episode_id
+    )
+    stage4_mapping = dict(config.get("design", {}).get("stage4", {}))
+    stage4_mapping.update({
+        "targetdiff_enabled": runtime_config.targetdiff_enabled,
+        "reference_conformers": runtime_config.reference_conformers,
+    })
+    pipeline = AllAIDesignPipeline(
+        transport=transport,
+        config=runtime_config,
+        stage4_config=Stage4RefinementConfig.from_mapping(stage4_mapping),
+        stage3_constraint_engine=GeometryEnergyConstraintEngine(
+            ConstraintConfig(**config.get("constraint", {}))
+        ),
+    )
+    result = pipeline.run(
+        protein_pdb=args.pocket_pdb,
+        reference_ligand=args.reference_ligand,
+        seed_ligand=args.seed_ligand,
+        receptor_pdbqt=args.receptor_pdbqt,
+        episode_id=args.episode_id,
+        output_dir=episode_dir,
+        objective=objective,
+        fragment_guidance=args.fragment_guidance,
+    )
+    logger.info(f"AllAI episode status: {result.status}")
+    logger.info(f"AllAI rounds completed: {result.rounds_completed}")
+    logger.info(f"AllAI trace: {episode_dir / 'generation_trace.json'}")
+    logger.info(
+        "Final molecule: %s", result.final_state.molecule.canonical_smiles
+    )
+    return result
+
+
 def _parse_pdb_pocket(pdb_path: str, cutoff: float = 10.0) -> dict:
     """Parse pocket atom coordinates and types from a PDB file.
 
@@ -1218,6 +1337,12 @@ Examples:
         "design", help="Run a bounded planner/build/evaluate/decide episode"
     )
     design_parser.add_argument(
+        "--design-mode",
+        choices=("learned", "allai"),
+        default="learned",
+        help="Use learned Stage1/2 design or the model-free AI-owned branch",
+    )
+    design_parser.add_argument(
         "--checkpoint", type=str, default=None, help="Checkpoint file path"
     )
     design_parser.add_argument(
@@ -1234,6 +1359,58 @@ Examples:
     )
     design_parser.add_argument(
         "--initial-smiles", type=str, default=None, help="Optional starting ligand"
+    )
+    design_parser.add_argument(
+        "--seed-ligand",
+        type=str,
+        default=None,
+        help="Optional positioned SDF/MOL2 seed, separate from the reference ligand",
+    )
+    design_parser.add_argument(
+        "--receptor-pdbqt",
+        type=str,
+        default=None,
+        help="Optional matching-frame receptor PDBQT; otherwise Meeko prepares clipped PDB",
+    )
+    design_parser.add_argument(
+        "--objective-mode",
+        choices=("reference_druglike", "high_affinity", "custom"),
+        default="reference_druglike",
+        help="AllAI design objective",
+    )
+    design_parser.add_argument(
+        "--custom-objective", type=str, default=None,
+        help="Free-text requirements used only with --objective-mode custom",
+    )
+    design_parser.add_argument(
+        "--fragment-guidance",
+        type=str,
+        default="druglike fragments; shared-edge fusion is allowed",
+        help="Text-only fragment types and fusion guidance supplied to AI",
+    )
+    design_parser.add_argument(
+        "--pose-scoring-backend",
+        choices=("vina_fixed", "glide_sp"),
+        default=None,
+        help="AllAI scoring backend; unavailable Glide fails explicitly",
+    )
+    design_parser.add_argument(
+        "--allai-mock",
+        action="store_true",
+        help="Deterministic non-scientific mock AI for engineering runs",
+    )
+    design_parser.add_argument(
+        "--ai-base-url", default="https://api.openai.com/v1",
+        help="OpenAI-compatible API base URL",
+    )
+    design_parser.add_argument("--ai-model", default=None)
+    design_parser.add_argument("--ai-api-key-env", default="OPENAI_API_KEY")
+    design_parser.add_argument("--ai-timeout-seconds", type=float, default=60.0)
+    design_parser.add_argument("--no-chat-fallback", action="store_true")
+    design_parser.add_argument(
+        "--ai-allow-insecure-http",
+        action="store_true",
+        help="Explicitly allow a non-loopback plain-HTTP AI endpoint",
     )
     design_parser.add_argument(
         "--pocket-id", type=str, default=None, help="Stable pocket identifier"

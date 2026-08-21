@@ -5,6 +5,21 @@ max_total_proposals: 200
 proposals_per_branch: 3
 transcript_filename: generation_trace.jsonl
 
+# AI-owned, model-free design branch. It reuses the same source tree and
+# environment but does not load Stage 1/2/3 checkpoints.
+allai:
+  min_rounds: 4
+  max_rounds: 8
+  pocket_cutoff_A: 10.0
+  proposals_per_round: 5
+  calls_per_round: 2
+  response_retries: 1
+  scoring_backend: vina_fixed
+  targetdiff_enabled: true
+  reference_conformers: 20
+  vina_box_padding_A: 12.0
+  vina_box_minimum_size_A: 20.0
+
 # Stage 4 terminal structure rationalization.  TargetDiff is opt-in and must be
 # supplied through a validated backend; force-field refinement remains available
 # without a diffusion checkpoint.

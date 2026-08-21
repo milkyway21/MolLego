@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from rdkit import Chem
 
 from molego.constructor.action_executor import (
@@ -16,6 +17,8 @@ from molego.design.protocol import (
     GraphOperation,
     MolecularAction,
     MoleculeSnapshot,
+    PlacementHint,
+    PlacementMode,
     PocketContext,
 )
 
@@ -252,3 +255,87 @@ class TestMolecularActionExecutor:
         assert observation.build_status == BuildStatus.TERMINATED
         assert observation.child_state.status == BranchStatus.TERMINATED
         assert observation.child_state.molecule.canonical_smiles == "CC"
+
+    def test_allai_attach_preserves_parent_coordinates_and_places_new_atom(self):
+        parent = _state("CC")
+        parent = DesignState(
+            branch_id=parent.branch_id,
+            step=parent.step,
+            molecule=MoleculeSnapshot(
+                canonical_smiles="CC",
+                atom_numbers=(6, 6),
+                bonds=((0, 1, 1),),
+                coordinates=((0.0, 0.0, 0.0), (1.5, 0.0, 0.0)),
+            ),
+            pocket=parent.pocket,
+            schema_version="1.3",
+        )
+        action = MolecularAction(
+            proposal_id="P08",
+            branch_id="B00",
+            chemical_action=ChemicalAction.ADD_HYDROPHOBIC,
+            operation=GraphOperation.ATTACH_FRAGMENT,
+            parent_atom=1,
+            fragment_smiles="C",
+            placement_mode=PlacementMode.HOTSPOT_ALIGNED,
+            placement_hint=PlacementHint(
+                target_residue_ids=("A:LEU1",),
+                target_xyz=(3.0, 0.0, 0.0),
+                direction=(1.0, 0.0, 0.0),
+            ),
+        )
+
+        observation = MolecularActionExecutor().execute(
+            parent, action, child_branch_id="B01"
+        )
+
+        assert observation.build_status == BuildStatus.SUCCESS
+        coords = observation.child_state.molecule.coordinates
+        assert coords[:2] == parent.molecule.coordinates
+        assert coords[2] == (3.0, 0.0, 0.0)
+
+    def test_allai_first_fragment_is_translated_to_requested_target(self):
+        action = MolecularAction(
+            proposal_id="P09",
+            branch_id="B00",
+            chemical_action=ChemicalAction.ADD_HYDROPHOBIC,
+            operation=GraphOperation.ATTACH_FRAGMENT,
+            fragment_smiles="C",
+            placement_mode=PlacementMode.HOTSPOT_ALIGNED,
+            placement_hint=PlacementHint(
+                target_residue_ids=("A:LEU1",),
+                target_xyz=(4.0, 5.0, 6.0),
+                direction=(1.0, 0.0, 0.0),
+            ),
+        )
+
+        observation = MolecularActionExecutor().execute(
+            _state(None), action, child_branch_id="B01"
+        )
+
+        assert observation.child_state.molecule.coordinates == ((4.0, 5.0, 6.0),)
+
+    def test_allai_first_fragment_orientation_uses_requested_direction(self):
+        action = MolecularAction(
+            proposal_id="P10",
+            branch_id="B00",
+            chemical_action=ChemicalAction.ADD_HYDROPHOBIC,
+            operation=GraphOperation.ATTACH_FRAGMENT,
+            fragment_smiles="CC",
+            placement_mode=PlacementMode.HOTSPOT_ALIGNED,
+            placement_hint=PlacementHint(
+                target_residue_ids=("A:LEU1",),
+                target_xyz=(4.0, 5.0, 6.0),
+                direction=(0.0, 1.0, 0.0),
+            ),
+        )
+
+        observation = MolecularActionExecutor().execute(
+            _state(None), action, child_branch_id="B01"
+        )
+
+        first, second = observation.child_state.molecule.coordinates
+        assert first == (4.0, 5.0, 6.0)
+        assert second[0] == pytest.approx(first[0], abs=1.0e-6)
+        assert second[1] > first[1]
+        assert second[2] == pytest.approx(first[2], abs=1.0e-6)

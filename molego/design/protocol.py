@@ -20,8 +20,8 @@ from ..core.interaction_types import (
 )
 
 
-SCHEMA_VERSION = "1.2"
-SUPPORTED_SCHEMA_VERSIONS = frozenset({"1.0", "1.1", SCHEMA_VERSION})
+SCHEMA_VERSION = "1.3"
+SUPPORTED_SCHEMA_VERSIONS = frozenset({"1.0", "1.1", "1.2", SCHEMA_VERSION})
 
 
 def _require_supported_schema(version: str) -> None:
@@ -436,7 +436,7 @@ class PocketContext:
             "hotspots": [hotspot.to_dict() for hotspot in self.hotspots],
             "metadata": self.metadata,
         }
-        if schema_version == "1.2":
+        if schema_version in {"1.2", "1.3"}:
             payload["opportunities"] = [
                 opportunity.to_dict() for opportunity in self.opportunities
             ]
@@ -605,6 +605,66 @@ class DesignState:
 
 
 @dataclass(frozen=True)
+class PlacementHint:
+    """AI-supplied geometric intent for placing only newly created atoms."""
+
+    target_residue_ids: tuple[str, ...]
+    target_xyz: tuple[float, float, float]
+    direction: tuple[float, float, float]
+    dihedral_deg: float | None = None
+
+    def __post_init__(self) -> None:
+        if not self.target_residue_ids or len(self.target_residue_ids) > 20:
+            raise ProtocolValidationError(
+                "placement target_residue_ids must contain 1-20 residues"
+            )
+        if len(self.target_residue_ids) != len(set(self.target_residue_ids)):
+            raise ProtocolValidationError("placement residue ids must be unique")
+        for residue_id in self.target_residue_ids:
+            _require_id(residue_id, "placement target_residue_id")
+        if len(self.target_xyz) != 3 or len(self.direction) != 3:
+            raise ProtocolValidationError(
+                "placement target_xyz and direction must have 3 values"
+            )
+        for value in (*self.target_xyz, *self.direction):
+            _finite_number(value, "placement geometry")
+        norm = math.sqrt(sum(float(value) ** 2 for value in self.direction))
+        if norm <= 1e-8:
+            raise ProtocolValidationError("placement direction must be non-zero")
+        if self.dihedral_deg is not None:
+            _finite_number(self.dihedral_deg, "placement dihedral_deg")
+            if not -180.0 <= float(self.dihedral_deg) <= 180.0:
+                raise ProtocolValidationError(
+                    "placement dihedral_deg must be in [-180, 180]"
+                )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "target_residue_ids": list(self.target_residue_ids),
+            "target_xyz": list(self.target_xyz),
+            "direction": list(self.direction),
+            "dihedral_deg": self.dihedral_deg,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "PlacementHint":
+        _strict_keys(
+            data,
+            {"target_residue_ids", "target_xyz", "direction", "dihedral_deg"},
+            "PlacementHint",
+        )
+        try:
+            return cls(
+                target_residue_ids=tuple(data["target_residue_ids"]),
+                target_xyz=tuple(data["target_xyz"]),
+                direction=tuple(data["direction"]),
+                dihedral_deg=data.get("dihedral_deg"),
+            )
+        except (KeyError, TypeError) as exc:
+            raise ProtocolValidationError(f"invalid PlacementHint: {exc}") from exc
+
+
+@dataclass(frozen=True)
 class MolecularAction:
     proposal_id: str
     branch_id: str
@@ -621,6 +681,7 @@ class MolecularAction:
     target_ring_atoms: tuple[int, ...] = ()
     fragment_ring_atoms: tuple[int, ...] = ()
     placement_mode: PlacementMode = PlacementMode.TEMPLATE
+    placement_hint: PlacementHint | None = None
     expected_effects: tuple[str, ...] = ()
     target_opportunity_ids: tuple[str, ...] = ()
     expected_interaction_delta: InteractionStateDelta | None = None
@@ -695,11 +756,15 @@ class MolecularAction:
                 raise ProtocolValidationError("atom indices must be non-negative")
         _json_safe(self.metadata, "action metadata")
         _require_supported_schema(self.schema_version)
-        if self.schema_version != "1.2" and (
+        if self.schema_version not in {"1.2", "1.3"} and (
             self.target_opportunity_ids or self.expected_interaction_delta is not None
         ):
             raise ProtocolValidationError(
-                "typed opportunity fields require protocol schema 1.2"
+                "typed opportunity fields require protocol schema 1.2+"
+            )
+        if self.placement_hint is not None and self.schema_version != "1.3":
+            raise ProtocolValidationError(
+                "placement_hint requires protocol schema 1.3"
             )
 
     def to_dict(self) -> dict[str, Any]:
@@ -723,11 +788,17 @@ class MolecularAction:
             "expected_effects": list(self.expected_effects),
             "metadata": self.metadata,
         }
-        if self.schema_version == "1.2":
+        if self.schema_version in {"1.2", "1.3"}:
             payload["target_opportunity_ids"] = list(self.target_opportunity_ids)
             payload["expected_interaction_delta"] = (
                 self.expected_interaction_delta.to_dict()
                 if self.expected_interaction_delta is not None
+                else None
+            )
+        if self.schema_version == "1.3":
+            payload["placement_hint"] = (
+                self.placement_hint.to_dict()
+                if self.placement_hint is not None
                 else None
             )
         return payload
@@ -741,6 +812,7 @@ class MolecularAction:
             "replacement_atomic_num", "target_ring_atoms", "placement_mode",
             "fragment_ring_atoms", "expected_effects", "metadata",
             "target_opportunity_ids", "expected_interaction_delta",
+            "placement_hint",
         }
         _strict_keys(data, allowed, "MolecularAction")
         try:
@@ -762,6 +834,11 @@ class MolecularAction:
                 fragment_ring_atoms=tuple(data.get("fragment_ring_atoms", [])),
                 placement_mode=PlacementMode(
                     data.get("placement_mode", PlacementMode.TEMPLATE.value)
+                ),
+                placement_hint=(
+                    PlacementHint.from_dict(data["placement_hint"])
+                    if data.get("placement_hint") is not None
+                    else None
                 ),
                 expected_effects=tuple(data.get("expected_effects", [])),
                 target_opportunity_ids=tuple(data.get("target_opportunity_ids", [])),
@@ -826,6 +903,7 @@ class ToolResult:
     artifact_refs: tuple[str, ...] = ()
     error_code: str | None = None
     error_message: str | None = None
+    details: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _require_id(self.tool_name, "tool_name")
@@ -865,6 +943,7 @@ class ToolResult:
         for ref in self.artifact_refs:
             if not isinstance(ref, str) or len(ref) > 1_024:
                 raise ProtocolValidationError("artifact reference is invalid")
+        _json_safe(self.details, "tool result details")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -882,6 +961,7 @@ class ToolResult:
             "artifact_refs": list(self.artifact_refs),
             "error_code": self.error_code,
             "error_message": self.error_message,
+            "details": self.details,
         }
 
     @classmethod
@@ -889,7 +969,7 @@ class ToolResult:
         allowed = {
             "tool_name", "tool_version", "tier", "status", "is_required", "measurements",
             "candidate_accepted", "rejection_code", "duration_ms", "artifact_refs",
-            "error_code", "error_message",
+            "error_code", "error_message", "details",
         }
         _strict_keys(data, allowed, "ToolResult")
         try:
@@ -909,6 +989,7 @@ class ToolResult:
                 artifact_refs=tuple(data.get("artifact_refs", [])),
                 error_code=data.get("error_code"),
                 error_message=data.get("error_message"),
+                details=dict(data.get("details", {})),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ProtocolValidationError(f"invalid ToolResult: {exc}") from exc

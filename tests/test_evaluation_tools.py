@@ -215,6 +215,11 @@ class TestEvaluationScheduler:
         assert not tool.candidate_accepted
         assert tool.rejection_code == "GEOMETRY_CONSTRAINT_VIOLATION"
         assert tool.measurements["violation_count"].value == 1
+        assert tool.details == {
+            "violations": ["deterministic geometry violation"],
+            "passed_checks": 0,
+            "total_checks": 0,
+        }
         assert not result.is_eligible
 
     def test_optional_dependency_is_explicit_but_not_fatal(self):

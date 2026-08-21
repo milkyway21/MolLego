@@ -38,6 +38,21 @@ class TestValenceChecker:
         )
         assert len(violations) == 0  # C=2, N=2, O=2
 
+    def test_protocol_aromatic_bond_order_is_not_counted_as_quadruple(self):
+        violations = ValenceChecker.check(
+            [6] * 6,
+            [
+                (0, 1, 4),
+                (1, 2, 4),
+                (2, 3, 4),
+                (3, 4, 4),
+                (4, 5, 4),
+                (5, 0, 4),
+            ],
+        )
+
+        assert violations == []
+
 
 class TestActionMask:
     def test_invalid_state_allows_only_terminate(self):

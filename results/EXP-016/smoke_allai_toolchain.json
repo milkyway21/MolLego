@@ -1,0 +1,87 @@
+{
+  "checks": {
+    "dependency_versions_match": false,
+    "lilly_invocation": true,
+    "meeko_ligand_pdbqt": true,
+    "rdkit_preserved": true,
+    "torch_build_preserved": true,
+    "torch_cuda_build_preserved": true,
+    "vina_fixed_score": true
+  },
+  "created_at": "2026-08-14T18:20:28.590170+00:00",
+  "experiment_id": "EXP-016",
+  "fixture": {
+    "receptor_atoms": 3,
+    "scoring_box": {
+      "center": [
+        0.22622517280752885,
+        0.015098892568392086,
+        0.2650567250821645
+      ],
+      "size": [
+        20.0,
+        20.0,
+        20.0
+      ]
+    },
+    "seed": 42,
+    "smiles": "CCO"
+  },
+  "lilly": {
+    "demerit_total": 0.0,
+    "duration_ms": 3.3627850000002013,
+    "reasons": [
+      "$SMI<CCO>",
+      "PCN<candidate>",
+      "|",
+      "read mol smi eof"
+    ],
+    "status": "SUCCESS",
+    "tool": "lilly_medchem_rules_iwdemerit"
+  },
+  "limitations": [
+    "synthetic ligand and receptor",
+    "Vina score() compatibility only; no docking or optimization",
+    "no docking accuracy, binding affinity, activity, or molecule-quality claim"
+  ],
+  "meeko": {
+    "duration_ms": 484.017041,
+    "error_code": null,
+    "error_message": null,
+    "output_path": "/mnt/d/MolLego/results/EXP-016/fixture_ligand.pdbqt",
+    "sha256": "1295282232836dc9853561b126ee6fdd067b3e9db7b7ec554a26f6678029a948",
+    "status": "SUCCESS",
+    "tool": "meeko_ligand",
+    "tool_version": "0.7.1"
+  },
+  "schema_version": "1.0",
+  "scientific_result": false,
+  "success": false,
+  "vina": {
+    "artifact_refs": [
+      "/mnt/d/MolLego/results/EXP-016/fixture_receptor.pdbqt",
+      "/mnt/d/MolLego/results/EXP-016/fixture_ligand.pdbqt"
+    ],
+    "backend": "vina_fixed",
+    "backend_version": "1.2.7",
+    "duration_ms": 295.07354999999967,
+    "error_code": null,
+    "error_message": null,
+    "metadata": {
+      "pose_policy": "fixed_coordinates_score_only"
+    },
+    "mode": "FIXED_SCORE",
+    "raw_components": [
+      0.536,
+      0.552,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      -0.016,
+      0.0
+    ],
+    "score": 0.536,
+    "status": "SUCCESS"
+  }
+}
