@@ -18,6 +18,7 @@ omegaconf>=2.3.0
 wandb>=0.16.0
 
 # Data
+lmdb>=2.0.0,<3.0.0
 numpy>=1.24.0
 pandas>=2.0.0
 scipy>=1.11.0
