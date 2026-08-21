@@ -111,6 +111,7 @@ def run_provider_conversation_conformance(
             schema=_PROBE_SCHEMA,
             schema_name="molego_ws_context_probe_v1",
         )
+        root = session.receive_structured({"root"})["root"]
         session.send_structured(
             phase="independent",
             stream_id="independent",
@@ -118,9 +119,7 @@ def run_provider_conversation_conformance(
             schema=_PROBE_SCHEMA,
             schema_name="molego_ws_context_probe_v1",
         )
-        initial = session.receive_structured({"root", "independent"})
-        root = initial["root"]
-        independent = initial["independent"]
+        independent = session.receive_structured({"independent"})["independent"]
         root_id = _required_response_id(root, "root")
 
         session.send_structured(
@@ -131,6 +130,7 @@ def run_provider_conversation_conformance(
             schema_name="molego_ws_context_probe_v1",
             previous_response_id=root_id,
         )
+        branch_a = session.receive_structured({"branch_a"})["branch_a"]
         session.send_structured(
             phase="fork",
             stream_id="branch_b",
@@ -139,9 +139,7 @@ def run_provider_conversation_conformance(
             schema_name="molego_ws_context_probe_v1",
             previous_response_id=root_id,
         )
-        branches = session.receive_structured({"branch_a", "branch_b"})
-        branch_a = branches["branch_a"]
-        branch_b = branches["branch_b"]
+        branch_b = session.receive_structured({"branch_b"})["branch_b"]
 
         session.send_structured(
             phase="followup",
@@ -151,6 +149,7 @@ def run_provider_conversation_conformance(
             schema_name="molego_ws_context_probe_v1",
             previous_response_id=_required_response_id(branch_a, "branch_a"),
         )
+        follow_a = session.receive_structured({"branch_a"})["branch_a"]
         session.send_structured(
             phase="followup",
             stream_id="branch_b",
@@ -159,9 +158,7 @@ def run_provider_conversation_conformance(
             schema_name="molego_ws_context_probe_v1",
             previous_response_id=_required_response_id(branch_b, "branch_b"),
         )
-        followups = session.receive_structured({"branch_a", "branch_b"})
-        follow_a = followups["branch_a"]
-        follow_b = followups["branch_b"]
+        follow_b = session.receive_structured({"branch_b"})["branch_b"]
 
     checks = {
         "http_responses_structured_output": http.payload == {

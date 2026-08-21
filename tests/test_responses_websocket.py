@@ -18,10 +18,9 @@ _SCHEMA = {
 }
 
 
-def _completed(stream_id: str, response_id: str, marker: str) -> str:
+def _completed(response_id: str, marker: str) -> str:
     return json.dumps({
         "type": "response.completed",
-        "stream_id": stream_id,
         "response": {
             "id": response_id,
             "model": "gpt-5.6-luna-2026-07-30",
@@ -63,7 +62,7 @@ class _ConnectionContext:
 
 def test_websocket_request_uses_responses_event_and_sanitized_log(monkeypatch):
     monkeypatch.setenv("MOLEGO_TEST_API_KEY", "never-log-this")
-    socket = _FakeSocket([_completed("root", "resp_root_private", "ROOT")])
+    socket = _FakeSocket([_completed("resp_root_private", "ROOT")])
     connect_calls = []
 
     def connector(uri, **kwargs):
@@ -104,7 +103,7 @@ def test_websocket_request_uses_responses_event_and_sanitized_log(monkeypatch):
     assert connect_kwargs["user_agent_header"] == "MoLego/0.1"
     body = json.loads(socket.sent[0])
     assert body["type"] == "response.create"
-    assert body["stream_id"] == "root"
+    assert "stream_id" not in body
     assert body["store"] is False
     assert body["reasoning"] == {"effort": "max"}
     assert "stream" not in body
@@ -125,13 +124,12 @@ def test_websocket_user_agent_rejects_unsafe_values(user_agent):
         )
 
 
-def test_websocket_can_fork_one_parent_into_two_interleaved_streams(monkeypatch):
+def test_websocket_can_fork_one_parent_into_two_sequential_lineages(monkeypatch):
     monkeypatch.setenv("MOLEGO_TEST_API_KEY", "secret")
     socket = _FakeSocket([
-        _completed("root", "resp_root", "ROOT"),
-        json.dumps({"type": "response.in_progress", "stream_id": "branch_b"}),
-        _completed("branch_b", "resp_b", "B"),
-        _completed("branch_a", "resp_a", "A"),
+        _completed("resp_root", "ROOT"),
+        _completed("resp_a", "A"),
+        _completed("resp_b", "B"),
     ])
     transport = ResponsesWebSocketTransport(
         base_url="https://provider.example/v1",
@@ -151,19 +149,18 @@ def test_websocket_can_fork_one_parent_into_two_interleaved_streams(monkeypatch)
             schema=_SCHEMA, schema_name="branch_v1",
             previous_response_id=root.response_id,
         )
+        branch_a = session.receive_structured({"branch_a"})["branch_a"]
         session.send_structured(
             phase="fork", stream_id="branch_b", prompt="B",
             schema=_SCHEMA, schema_name="branch_v1",
             previous_response_id=root.response_id,
         )
-        branches = session.receive_structured({"branch_a", "branch_b"})
+        branch_b = session.receive_structured({"branch_b"})["branch_b"]
 
-    assert branches["branch_a"].payload == {"marker": "A"}
-    assert branches["branch_b"].payload == {"marker": "B"}
+    assert branch_a.payload == {"marker": "A"}
+    assert branch_b.payload == {"marker": "B"}
     fork_bodies = [json.loads(item) for item in socket.sent[1:]]
-    assert {item["stream_id"] for item in fork_bodies} == {
-        "branch_a", "branch_b"
-    }
+    assert all("stream_id" not in item for item in fork_bodies)
     assert {item["previous_response_id"] for item in fork_bodies} == {
         "resp_root"
     }
@@ -191,6 +188,6 @@ def test_websocket_rejects_invalid_stream_ids_and_duplicate_inflight(monkeypatch
         )
         with pytest.raises(RuntimeError, match="in flight"):
             session.send_structured(
-                phase="root", stream_id="root", prompt="root again",
+                phase="independent", stream_id="independent", prompt="other lane",
                 schema=_SCHEMA, schema_name="root_v1",
             )

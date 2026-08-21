@@ -49,7 +49,7 @@ class ResponsesWebSocketError(RuntimeError):
 
 
 class ResponsesWebSocketTransport:
-    """Open one Responses socket and multiplex branch-local conversations."""
+    """Reuse one Responses socket across sequential branch-local conversations."""
 
     def __init__(
         self,
@@ -166,7 +166,6 @@ class ResponsesWebSocketSession:
         self.provider_host = provider_host
         self.request_log = request_log
         self._pending: dict[str, str] = {}
-        self._completed: dict[str, StructuredProviderResponse] = {}
 
     def send_structured(
         self,
@@ -178,17 +177,16 @@ class ResponsesWebSocketSession:
         schema_name: str,
         previous_response_id: str | None = None,
     ) -> None:
-        """Start a structured response on one ordered WebSocket lane."""
+        """Start one response while retaining a local audit-lane label."""
 
         _validate_stream_id(stream_id)
         _validate_response_id(previous_response_id)
-        if stream_id in self._pending:
-            raise RuntimeError(f"stream {stream_id!r} already has a response in flight")
+        if self._pending:
+            raise RuntimeError("a WebSocket response is already in flight")
         if not phase or not prompt or not schema_name:
             raise ValueError("phase, prompt and schema_name are required")
         body: dict[str, Any] = {
             "type": "response.create",
-            "stream_id": stream_id,
             "model": self.model,
             "store": self.store,
             "input": [{
@@ -227,23 +225,16 @@ class ResponsesWebSocketSession:
     def receive_structured(
         self, stream_ids: Set[str]
     ) -> dict[str, StructuredProviderResponse]:
-        """Drain interleaved events until all requested lanes finish."""
+        """Drain the single in-flight response into its local audit lane."""
 
         expected = set(stream_ids)
-        if not expected:
-            raise ValueError("at least one stream_id is required")
-        for stream_id in expected:
-            _validate_stream_id(stream_id)
-            if stream_id not in self._pending and stream_id not in self._completed:
-                raise RuntimeError(f"stream {stream_id!r} has no response in flight")
-        results = {
-            stream_id: self._completed.pop(stream_id)
-            for stream_id in tuple(expected)
-            if stream_id in self._completed
-        }
+        if len(expected) != 1:
+            raise ValueError("exactly one local stream_id is required")
+        stream_id = next(iter(expected))
+        _validate_stream_id(stream_id)
+        if stream_id not in self._pending:
+            raise RuntimeError(f"stream {stream_id!r} has no response in flight")
         for _ in range(self.max_events_per_drain):
-            if set(results) == expected:
-                return results
             raw = self.websocket.recv(timeout=self.timeout_seconds)
             encoded = raw.encode("utf-8") if isinstance(raw, str) else raw
             if not isinstance(encoded, bytes):
@@ -251,12 +242,10 @@ class ResponsesWebSocketSession:
             if len(encoded) > self.max_response_bytes:
                 raise ResponsesWebSocketError("event_too_large")
             event = _decode_event(encoded)
-            stream_id = event.get("stream_id")
             event_type = event.get("type")
             if event_type == "error":
+                self._pending.pop(stream_id, None)
                 raise _event_error(event)
-            if not isinstance(stream_id, str) or stream_id not in self._pending:
-                continue
             if event_type == "response.completed":
                 response = event.get("response")
                 if not isinstance(response, Mapping):
@@ -284,10 +273,7 @@ class ResponsesWebSocketSession:
                     ).hexdigest(),
                     "status": "completed",
                 })
-                if stream_id in expected:
-                    results[stream_id] = parsed
-                else:
-                    self._completed[stream_id] = parsed
+                return {stream_id: parsed}
             elif event_type in {"response.failed", "response.incomplete"}:
                 self._pending.pop(stream_id, None)
                 raise _event_error(event)

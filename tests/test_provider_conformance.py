@@ -45,7 +45,7 @@ class _Session:
     def receive_structured(self, stream_ids):
         self.receive_count += 1
         if self.receive_count == 1:
-            assert set(stream_ids) == {"root", "independent"}
+            assert set(stream_ids) == {"root"}
             return {
                 "root": _response("resp_root_private", {
                     "conversation": "root",
@@ -53,6 +53,10 @@ class _Session:
                     "branch_token": None,
                     "sibling_token": None,
                 }),
+            }
+        if self.receive_count == 2:
+            assert set(stream_ids) == {"independent"}
+            return {
                 "independent": _response("resp_independent_private", {
                     "conversation": "independent",
                     "root_token": None,
@@ -60,8 +64,8 @@ class _Session:
                     "sibling_token": None,
                 }),
             }
-        if self.receive_count == 2:
-            assert set(stream_ids) == {"branch_a", "branch_b"}
+        if self.receive_count == 3:
+            assert set(stream_ids) == {"branch_a"}
             return {
                 "branch_a": _response("resp_branch_a_private", {
                     "conversation": "branch_a",
@@ -69,6 +73,10 @@ class _Session:
                     "branch_token": self.tokens.branch_a,
                     "sibling_token": None,
                 }),
+            }
+        if self.receive_count == 4:
+            assert set(stream_ids) == {"branch_b"}
+            return {
                 "branch_b": _response("resp_branch_b_private", {
                     "conversation": "branch_b",
                     "root_token": self.tokens.root,
@@ -76,21 +84,21 @@ class _Session:
                     "sibling_token": None,
                 }),
             }
-        assert set(stream_ids) == {"branch_a", "branch_b"}
-        return {
-            "branch_a": _response("resp_follow_a_private", {
+        if self.receive_count == 5:
+            assert set(stream_ids) == {"branch_a"}
+            return {"branch_a": _response("resp_follow_a_private", {
                 "conversation": "branch_a",
                 "root_token": self.tokens.root,
                 "branch_token": self.tokens.branch_a,
                 "sibling_token": None,
-            }),
-            "branch_b": _response("resp_follow_b_private", {
+            })}
+        assert set(stream_ids) == {"branch_b"}
+        return {"branch_b": _response("resp_follow_b_private", {
                 "conversation": "branch_b",
                 "root_token": self.tokens.root,
                 "branch_token": self.tokens.branch_b,
                 "sibling_token": None,
-            }),
-        }
+            })}
 
 
 class _OpenSession:
@@ -157,7 +165,7 @@ def test_conformance_marks_cross_branch_context_leak_as_failure():
 
     def receive_with_leak(stream_ids):
         result = original_receive(stream_ids)
-        if session.receive_count == 3:
+        if session.receive_count == 5:
             leaked = result["branch_a"]
             result["branch_a"] = StructuredProviderResponse(
                 response_id=leaked.response_id,
