@@ -216,6 +216,16 @@ EXP-015 使用随机初始化模型和短时参数更新，只测工程吞吐。
 
 ---
 
+## 7.2 MoLego-AllAI Stage4-off 批次增量（2026-08-21）
+
+- 当前实现与验收口径以 [`docs/ALLAI_BATCH_RUNTIME.md`](docs/ALLAI_BATCH_RUNTIME.md) 为准；它覆盖 7.1 和旧 [`docs/ALLAI_DESIGN.md`](docs/ALLAI_DESIGN.md) 中“默认 Stage 4/TargetDiff-RDKit refine”和“药化指标仅报告、不形成终态门槛”的过时描述。
+- AllAI 默认完全跳过 Stage 4，Stage 3 重建坐标直接进入 Meeko 与 fixed-pose Vina；旧 Stage 4 源码分支保留但不属于当前默认链。
+- 已实现 DiffDynamic split-local 只读选择、严格终态 Vina/QED/SA/PAINS/Lipinski/Lilly 门槛、未达标继续生长、有界独立 episode 批次、批内 canonical isomeric SMILES 去重、原子 manifest 恢复及包含重试的 provider wire-attempt 总预算。
+- 当前分支增量提交为 `3ed11d0`、`664895a`、`c00e206`、`07a1225`、`b45c880`；GitHub 推送仍因本机到 `github.com:443` 连接重置而未完成。`data/contact/` 保持未跟踪且未纳入提交。
+- 当前最终工程验证：`pytest -q tests` 为 `434 passed in 6.04s`；`compileall`、两个 CLI `--help` 与 `git diff --check` 均须在交付前保持退出码 0。普通测试不构成真实分子生成或科学结果。
+- 当前 `%USERPROFILE%/.codex/auth.json` 的 `OPENAI_API_KEY` 前置检查为空；因此 EXP-018 仍为 planned，尚未创建 `results/EXP-018/`、未发送真实 provider 请求。必须先由研究者在本机凭据文件中安全设置非空值；不得从聊天复制或再次发送密钥。
+- EXP-018 成功前不启动真实 DiffDynamic 数据 smoke、第一个分子或 seed 42/43 的两个 10 分子批次；这些后续运行都必须各自申请新 EXP，不得预占编号或覆盖失败证据。
+
 ## 8. 事实来源速查
 
 | 要确认的内容 | 权威路径 |

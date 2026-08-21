@@ -618,3 +618,54 @@ MoLego-AllAI：AI 单路负责提出与选择设计，MoLego 负责确定性重�
    新 EXP 重试，不覆盖本次 evidence。
 3. 只有 provider conformance 通过且研究者决定启用多活动分支后，才另做 episode 层的
    分支预算、恢复和 Stage 3/4 端到端实现；EXP-018 不承担该科学/产品结论。
+
+### Facts（AllAI Stage4-off 与批次运行时）
+
+- 在 `feature/molego-allai` 上建立五个增量保存点：`3ed11d0` 为单路 AllAI 基线，
+  `664895a` 为 DiffDynamic 安全选择器，`c00e206` 为 Stage 4 跳过与终态门槛，
+  `07a1225` 为有界唯一批次，`b45c880` 为本地 auth JSON 安全注入。`data/contact/`
+  始终未跟踪、未提交。多次推送均因本机到 `github.com:443` 连接重置失败，本地提交完整保留。
+- 继续使用原 `/opt/miniconda3/envs/molego`；仅以 `pip --no-deps` 增加 `lmdb 2.3.0`，
+  并同步 `environment.yml`、`requirements.txt` 与 `pyproject.toml`。没有创建新环境，
+  没有替换 torch/CUDA/RDKit。
+- DiffDynamic selector 用 `weights_only=True` 读取 split，只读 LMDB 键序列，不反序列化
+  LMDB 值；`index.pkl` 使用禁止任何 global/class 的受限 unpickler；最终 PDB/SDF 必须位于
+  raw root 内。映射 provenance 哈希 split/index/LMDB 键序列和选中文件，不扫描 4.06 GB
+  LMDB 值区。真实 `E:\DiffDynamic\data` 尚未按 EXP 运行。
+- AllAI 默认 `stage4_enabled=false`。Stage 3 的 RDKit/几何/能量检查与重建通过后，坐标直接
+  进入 Meeko 和 fixed-pose Vina；报告明确记录 Stage 4 `SKIPPED`、
+  `disabled_by_run_policy`、`called=false`。历史显式 Stage 4 分支保留并有回归测试。
+- 中间候选只要结构、Meeko 和评分成功就可继续生长；最终接纳同时要求非空、非 reference
+  精确复制、Vina 严格优于 reference、QED > 0.2、normalized SA > 0.2、PAINS=0、
+  Lipinski violations < 1、Lilly 成功且 `iwdemerit <= 100`。每项保存
+  `actual/operator/threshold/pass` 和稳定失败码。未达标终止会被覆盖为继续；第 8 轮仍
+  未达标则 episode 失败，不能把半成品计入批次。
+- 新批次层顺序运行独立单路 episode，将已接纳 canonical isomeric SMILES 注入下一次禁用表，
+  同时由代码做批内精确去重。manifest 原子写入、输入/配置指纹不可变、episode 目录不可覆盖；
+  默认上限 20 episodes、240 次含重试的 provider wire attempts 和 8 小时。seed 42/43
+  进入提示词与 provenance，但不宣称第三方 provider 完全可复现。
+- 相关测试按 TDD 先失败后修复；实现批次与 CLI 后全量回归为 `432 passed in 5.68s`。
+  随后新增 auth runner 测试，最终全量回归为 `434 passed in 6.04s`；`compileall`、
+  `design --help` 和 provider runner `--help` 同次命令均退出码 0。
+- `%USERPROFILE%/.codex/auth.json` 的 `OPENAI_API_KEY` 只做非空布尔前置检查，结果为空。
+  没有读取/回显值、没有从聊天复制凭据、没有创建 `results/EXP-018/`，也没有发送真实
+  provider 请求。EXP-018 保持 Planned。
+
+### Interpretation（当前证据边界）
+
+- 代码已经覆盖“AI 选片段 → Stage 3 合理重建 → fixed-pose/药化反馈 → AI 继续或终止 →
+  唯一分子批次恢复”的工程闭环，但尚未证明第三方模型能稳定给出可执行动作，也没有任何
+  真实 `test[0]` 分子、亲和力、活性、选择性或可合成性结论。
+- Stage 4 关闭把责任边界收敛到当前已测试的 Stage 3 重建；这避免未验证 TargetDiff/RDKit
+  Stage 4 改写 AI 新增结构，但不等于 Stage 3 坐标具有实验准确性。fixed-pose Vina 的
+  “优于 reference”只是同一冻结盒中的评分函数门槛。
+- 批内唯一只排除 canonical isomeric SMILES 精确重复；它不证明 scaffold novelty、专利自由、
+  化学空间多样性或跨批稳定性。两个 10 分子批次完成后仍需单独报告跨批重叠。
+
+### Next Actions（已授权但被凭据前置阻塞）
+
+1. 研究者只在本机 `%USERPROFILE%/.codex/auth.json` 中设置非空 `OPENAI_API_KEY`，不要把
+   key 再发到聊天；旧聊天中暴露的 key 应在测试后轮换。
+2. 运行 EXP-018 合成文本 HTTP/WebSocket conformance；任何失败保留证据并使用新 EXP 重试。
+3. EXP-018 通过后，依次为 DiffDynamic `test[0]` 映射、第一个达标分子、seed 42 的 10 个
+   唯一分子和 seed 43 的 10 个唯一分子登记独立 EXP；不得预占编号或覆盖失败结果。

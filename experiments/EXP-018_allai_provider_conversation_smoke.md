@@ -21,7 +21,7 @@
 
 - Repository: MolLego
 - Branch: `feature/molego-allai`
-- Commit: `4a426547385337dd3b247da6543939a52b38dbee`
+- Commit: `b45c880` implementation baseline; actual launch HEAD is captured by `run_metadata.json`.
 - Uncommitted changes at launch: Yes；AllAI 功能分支尚未提交，并包含本 provider smoke 实现。正式运行 metadata 将保存 dirty 状态与 tracked diff/status SHA-256；不覆盖用户的 `data/contact/` 未跟踪文件。
 
 ## Data
@@ -50,7 +50,9 @@
 
 ```bash
 # 在现有 molego 环境中；凭据由父进程安全注入且不回显
-python scripts/run_allai_provider_conversation_smoke.py --exp-id EXP-018
+python scripts/run_allai_provider_conversation_smoke.py \
+  --exp-id EXP-018 \
+  --auth-json /mnt/c/Users/Windows11/.codex/auth.json
 ```
 
 ## Outputs
@@ -69,6 +71,8 @@ python scripts/run_allai_provider_conversation_smoke.py --exp-id EXP-018
 | Scientific result | false | fixed boundary | 不支持活性、亲和力或分子质量结论 |
 
 ## Exceptions
+
+- 2026-08-21 preflight（未启动 EXP）：本机 auth JSON 存在，但 `OPENAI_API_KEY` 字段为空。runner 在创建 `results/EXP-018/` 前失败关闭；没有发送 provider 请求，也没有生成或覆盖实验结果。研究者应只在本机凭据文件中设置非空值，不要把密钥再次发送到聊天或命令行。
 
 - 运行前本机进程尚未检测到 `MOLEGO_ALLAI_API_KEY`；只有凭据在 MoLego 进程边界可读后才启动正式 run。
 
