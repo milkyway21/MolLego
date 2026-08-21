@@ -36,7 +36,7 @@ class DiffDynamicPocketSelection:
     ligand_sha256: str
     split_sha256: str
     index_sha256: str
-    lmdb_sha256: str
+    lmdb_keys_sha256: str
 
 
 class _PrimitiveOnlyUnpickler(pickle.Unpickler):
@@ -102,6 +102,14 @@ def _read_lmdb_keys(path: Path) -> list[bytes]:
             return list(transaction.cursor().iternext(keys=True, values=False))
     finally:
         environment.close()
+
+
+def _keys_sha256(keys: list[bytes]) -> str:
+    digest = hashlib.sha256()
+    for key in keys:
+        digest.update(len(key).to_bytes(8, byteorder="big", signed=False))
+        digest.update(key)
+    return digest.hexdigest()
 
 
 def _as_int(value: object, *, label: str) -> int:
@@ -198,5 +206,5 @@ def resolve_diffdynamic_pocket(
         ligand_sha256=_sha256(ligand_path),
         split_sha256=_sha256(split_path),
         index_sha256=_sha256(index_path),
-        lmdb_sha256=_sha256(lmdb_path),
+        lmdb_keys_sha256=_keys_sha256(lmdb_keys),
     )

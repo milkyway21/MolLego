@@ -7,7 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from rdkit import Chem
 
@@ -248,6 +248,9 @@ class AllAIDesignPipeline:
         fragment_guidance: str,
         seed_ligand: str | Path | None = None,
         receptor_pdbqt: str | Path | None = None,
+        avoid_canonical_smiles: Sequence[str] = (),
+        batch_seed: int | None = None,
+        episode_ordinal: int = 1,
     ) -> AllAIEpisodeResult:
         if not _SAFE_PROPOSAL_ID.fullmatch(episode_id):
             raise ValueError("episode_id must be path-safe and at most 128 characters")
@@ -255,6 +258,17 @@ class AllAIDesignPipeline:
             raise ValueError("fragment_guidance must be text of at most 20000 characters")
         if "\x00" in fragment_guidance:
             raise ValueError("fragment_guidance must not contain NUL characters")
+        if len(avoid_canonical_smiles) > 100:
+            raise ValueError("avoid_canonical_smiles cannot contain more than 100 items")
+        avoid_smiles = tuple(str(item).strip() for item in avoid_canonical_smiles)
+        if any(not item or "\x00" in item or len(item) > 2_000 for item in avoid_smiles):
+            raise ValueError("avoid_canonical_smiles contains an invalid SMILES string")
+        if len(set(avoid_smiles)) != len(avoid_smiles):
+            raise ValueError("avoid_canonical_smiles must be unique")
+        if isinstance(episode_ordinal, bool) or not isinstance(episode_ordinal, int):
+            raise ValueError("episode_ordinal must be an integer")
+        if episode_ordinal < 1:
+            raise ValueError("episode_ordinal must be positive")
         try:
             objective_text = json.dumps(objective, ensure_ascii=False)
         except (TypeError, ValueError) as exc:
@@ -388,6 +402,11 @@ class AllAIDesignPipeline:
             fragment_guidance=fragment_guidance,
             reference_fixed_score=reference_score.score,
         )
+        prompt_context.update({
+            "avoid_canonical_smiles": list(avoid_smiles),
+            "batch_seed": batch_seed,
+            "episode_ordinal": episode_ordinal,
+        })
         runner = AllAIEpisodeRunner(
             transport=self.transport,
             candidate_evaluator=evaluate,
@@ -411,6 +430,11 @@ class AllAIDesignPipeline:
                 "reference_preparation": reference_prep.to_dict(),
                 "receptor_preparation": receptor_preparation,
                 "scoring_box": {"center": box.center, "size": box.size},
+                "batch": {
+                    "seed": batch_seed,
+                    "episode_ordinal": episode_ordinal,
+                    "avoid_canonical_smiles": list(avoid_smiles),
+                },
                 "stage4": {
                     "enabled": self.config.stage4_enabled,
                     "status": "ENABLED" if self.config.stage4_enabled else "SKIPPED",

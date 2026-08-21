@@ -175,6 +175,8 @@ class AllAIPromptRenderer:
             "an exact canonical isomeric SMILES copy will be rejected.",
             "SCIENTIFIC_SCOPE: fixed-pose scores are ranking evidence, not measured affinity.",
             f"ROUND_INDEX: {context.get('round_index', '')}",
+            f"BATCH_SEED: {context.get('batch_seed', '')}",
+            f"EPISODE_ORDINAL: {context.get('episode_ordinal', '')}",
             f"OBJECTIVE_JSON: {self._json(context.get('objective', {}))}",
             f"REFERENCE_JSON: {self._json(context.get('reference', {}), geometry=True)}",
             "REFERENCE_INTERACTIONS_JSON: "
@@ -184,11 +186,17 @@ class AllAIPromptRenderer:
             "POCKET_RESIDUES_ALL_HEAVY_ATOMS_JSON: "
             f"{self._json(context.get('pocket_residues', []), geometry=True)}",
             f"BRANCH_HISTORY_JSON: {self._json(context.get('branch_history', []))}",
+            "AVOID_CANONICAL_SMILES_JSON: "
+            f"{self._json(context.get('avoid_canonical_smiles', []))}",
             "ACTION_RULES: one candidate equals one operation; preserve existing atom "
             "coordinates; shared-edge fusion is allowed only through FUSE_RING.",
             "STAGE3_RULE: every built candidate must pass Stage 3 hard constraints "
-            "before refinement or scoring; target_xyz must form chemically reasonable "
+            "before scoring; target_xyz must form chemically reasonable "
             "new bonds to parent_atom and must avoid intramolecular clashes.",
+            "STAGE4_POLICY: disabled; Stage 3 reconstructed coordinates go directly "
+            "to Meeko and fixed-pose scoring.",
+            "DIVERSITY_RULE: never return an exact canonical isomeric SMILES listed "
+            "in AVOID_CANONICAL_SMILES_JSON.",
             "OUTPUT_CONTRACT_JSON:"
             f"{self._json(allai_proposal_schema())}",
         ]
@@ -205,11 +213,16 @@ class AllAIPromptRenderer:
             f"ROUND_INDEX: {context.get('round_index', '')}",
             f"MIN_ROUNDS: {context.get('min_rounds', 4)}",
             f"MAX_ROUNDS: {context.get('max_rounds', 8)}",
+            f"BATCH_SEED: {context.get('batch_seed', '')}",
+            f"EPISODE_ORDINAL: {context.get('episode_ordinal', '')}",
             f"OBJECTIVE_JSON: {self._json(context.get('objective', {}))}",
             f"CURRENT_STATE_JSON: {self._json(context.get('current_state', {}), geometry=True)}",
             "CANDIDATE_REPORTS_JSON: "
             f"{self._json(context.get('candidate_reports', []), geometry=True)}",
             f"BRANCH_HISTORY_JSON: {self._json(context.get('branch_history', []))}",
+            "TERMINATION_RULE: terminate only a molecule whose report has "
+            "terminal_gate.eligible=true; otherwise select the best structurally "
+            "accepted candidate and continue growing it.",
             "OUTPUT_CONTRACT_JSON:"
             f"{self._json(allai_decision_schema())}",
         ]

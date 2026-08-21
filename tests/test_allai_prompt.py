@@ -35,6 +35,9 @@ def _context() -> dict:
             }
         ],
         "branch_history": [],
+        "avoid_canonical_smiles": ["CCN", "CCF"],
+        "batch_seed": 42,
+        "episode_ordinal": 3,
     }
 
 
@@ -48,6 +51,8 @@ def test_proposal_prompt_contains_every_atom_two_decimals_and_contract_last():
     assert "reference is learn-only and must not be copied" in prompt
     assert "Stage 3 hard constraints" in prompt
     assert "target_xyz must form chemically reasonable new bonds" in prompt
+    assert 'AVOID_CANONICAL_SMILES_JSON: ["CCN","CCF"]' in prompt
+    assert "STAGE4_POLICY: disabled" in prompt
     last_line = prompt.splitlines()[-1]
     assert last_line.startswith("OUTPUT_CONTRACT_JSON:")
     assert json.loads(last_line.split(":", 1)[1])["properties"]["decision_end"]["const"] == DECISION_END
@@ -62,6 +67,7 @@ def test_decision_prompt_keeps_contract_as_final_line():
     prompt = AllAIPromptRenderer().render_decision(context)
 
     assert "CANDIDATE_REPORTS_JSON:" in prompt
+    assert "terminal_gate.eligible=true" in prompt
     assert prompt.splitlines()[-1].startswith("OUTPUT_CONTRACT_JSON:")
 
 

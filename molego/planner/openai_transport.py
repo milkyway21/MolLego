@@ -20,6 +20,14 @@ from ..design.protocol import BranchDecisionType, GraphOperation, PlacementMode
 _REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
 
 
+class ProviderTransportError(RuntimeError):
+    """Sanitized failure at the external model-provider boundary."""
+
+
+class ProviderWireBudgetExceeded(ProviderTransportError):
+    """Raised before a request would exceed the configured wire-attempt cap."""
+
+
 @dataclass(frozen=True)
 class StructuredProviderResponse:
     """Structured model output plus opaque Responses lineage metadata."""
@@ -160,6 +168,8 @@ class OpenAICompatibleTransport:
         allow_insecure_http: bool = False,
         reasoning_effort: str | None = None,
         max_output_tokens: int | None = None,
+        max_wire_attempts: int | None = None,
+        initial_wire_attempts: int = 0,
         opener: Callable[..., Any] | None = None,
     ) -> None:
         base_url = _validate_base_url(
@@ -179,6 +189,15 @@ class OpenAICompatibleTransport:
             )
         if max_output_tokens is not None and not 1 <= max_output_tokens <= 128_000:
             raise ValueError("max_output_tokens must be in [1, 128000]")
+        if max_wire_attempts is not None and max_wire_attempts < 1:
+            raise ValueError("max_wire_attempts must be positive")
+        if initial_wire_attempts < 0:
+            raise ValueError("initial_wire_attempts cannot be negative")
+        if (
+            max_wire_attempts is not None
+            and initial_wire_attempts > max_wire_attempts
+        ):
+            raise ValueError("initial_wire_attempts cannot exceed max_wire_attempts")
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key_env = api_key_env
@@ -189,13 +208,21 @@ class OpenAICompatibleTransport:
         self.max_response_bytes = max_response_bytes
         self.reasoning_effort = reasoning_effort
         self.max_output_tokens = max_output_tokens
+        self.max_wire_attempts = max_wire_attempts
+        self._wire_attempt_count = initial_wire_attempts
         self._opener = opener or urlopen
         self.request_log: list[dict[str, Any]] = []
+
+    @property
+    def wire_attempt_count(self) -> int:
+        """Return all HTTP attempts, including sanitized network failures."""
+
+        return self._wire_attempt_count
 
     def request(self, phase: str, payload: Mapping[str, Any]) -> Mapping[str, Any]:
         api_key = os.environ.get(self.api_key_env)
         if not api_key:
-            raise RuntimeError(
+            raise ProviderTransportError(
                 f"API key environment variable {self.api_key_env!r} is not set"
             )
         prompt = PocketPromptV1.render(payload)
@@ -215,7 +242,7 @@ class OpenAICompatibleTransport:
 
         api_key = os.environ.get(self.api_key_env)
         if not api_key:
-            raise RuntimeError(
+            raise ProviderTransportError(
                 f"API key environment variable {self.api_key_env!r} is not set"
             )
         if not prompt or not schema_name:
@@ -240,7 +267,7 @@ class OpenAICompatibleTransport:
 
         api_key = os.environ.get(self.api_key_env)
         if not api_key:
-            raise RuntimeError(
+            raise ProviderTransportError(
                 f"API key environment variable {self.api_key_env!r} is not set"
             )
         if not prompt or not schema_name:
@@ -259,7 +286,7 @@ class OpenAICompatibleTransport:
         )
         assert isinstance(result, StructuredProviderResponse)
         if result.response_id is None:
-            raise RuntimeError("provider response is missing a response id")
+            raise ProviderTransportError("provider response is missing a response id")
         return result
 
     def _request_prompt(
@@ -278,7 +305,9 @@ class OpenAICompatibleTransport:
             if not (
                 self.allow_chat_fallback and exc.code in {400, 404, 405, 501}
             ):
-                raise RuntimeError(f"provider HTTP error: {exc.code}") from exc
+                raise ProviderTransportError(
+                    f"provider HTTP error: {exc.code}"
+                ) from exc
         return self._call(
             "chat/completions", phase, prompt, schema, api_key, schema_name
         )
@@ -349,6 +378,14 @@ class OpenAICompatibleTransport:
         }
         last_error: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            if (
+                self.max_wire_attempts is not None
+                and self._wire_attempt_count >= self.max_wire_attempts
+            ):
+                raise ProviderWireBudgetExceeded(
+                    "provider wire-attempt budget exhausted"
+                )
+            self._wire_attempt_count += 1
             try:
                 with self._opener(request, timeout=self.timeout_seconds) as response:
                     raw = response.read(self.max_response_bytes + 1)
@@ -360,6 +397,7 @@ class OpenAICompatibleTransport:
                     "attempt": attempt + 1,
                     "http_status": http_status,
                     "response_bytes": len(raw),
+                    "outcome": "SUCCESS",
                 })
                 result = self._extract_provider_response(surface, raw)
                 return result if include_state else result.payload
@@ -369,15 +407,25 @@ class OpenAICompatibleTransport:
                     "attempt": attempt + 1,
                     "http_status": exc.code,
                     "response_bytes": 0,
+                    "outcome": "HTTP_ERROR",
                 })
                 if exc.code in {408, 409, 429, 500, 502, 503, 504} and attempt < self.max_retries:
                     continue
                 raise
             except (URLError, TimeoutError, OSError) as exc:
                 last_error = exc
+                self.request_log.append({
+                    **request_metadata,
+                    "attempt": attempt + 1,
+                    "http_status": None,
+                    "response_bytes": 0,
+                    "outcome": "NETWORK_ERROR",
+                })
         if last_error is not None:
-            raise RuntimeError("provider request failed after bounded retries") from last_error
-        raise RuntimeError("provider request failed")
+            raise ProviderTransportError(
+                "provider request failed after bounded retries"
+            ) from last_error
+        raise ProviderTransportError("provider request failed")
 
     @staticmethod
     def _extract_provider_response(

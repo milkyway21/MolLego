@@ -4,7 +4,9 @@
 import argparse
 from collections.abc import Mapping
 from datetime import datetime
+import hashlib
 import json
+import os
 import sys
 import logging
 import time
@@ -1060,10 +1062,7 @@ def _design_allai(args, config):
     if not args.exp_id:
         raise ValueError("AllAI inference requires a registered --exp-id")
     require_registered_experiment(args.exp_id)
-    if not args.reference_ligand:
-        raise ValueError("AllAI requires --reference-ligand")
-    if Path(args.pocket_pdb).suffix.lower() != ".pdb":
-        raise ValueError("AllAI requires a protein .pdb for complete-residue clipping")
+    protein_pdb, reference_ligand, input_provenance = _resolve_allai_inputs(args)
     if args.initial_smiles:
         raise ValueError(
             "AllAI requires positioned --seed-ligand instead of --initial-smiles"
@@ -1075,6 +1074,11 @@ def _design_allai(args, config):
         AllAIDesignConfig,
         AllAIDesignPipeline,
         DeterministicAllAIMockTransport,
+    )
+    from molego.inference.allai_batch import (
+        AllAIBatchConfig,
+        AllAIBatchRunner,
+        episode_outcome_from_result,
     )
     from molego.constructor.structure_refiner import Stage4RefinementConfig
     from molego.constructor.constraint_engine import (
@@ -1090,7 +1094,11 @@ def _design_allai(args, config):
         pocket_cutoff_A=float(allai_config.get("pocket_cutoff_A", 10.0)),
         scoring_backend=args.pose_scoring_backend
         or str(allai_config.get("scoring_backend", "vina_fixed")),
-        targetdiff_enabled=bool(allai_config.get("targetdiff_enabled", True)),
+        stage4_enabled=(
+            bool(allai_config.get("stage4_enabled", False))
+            and not args.disable_stage4
+        ),
+        targetdiff_enabled=bool(allai_config.get("targetdiff_enabled", False)),
         reference_conformers=int(allai_config.get("reference_conformers", 20)),
         vina_box_padding_A=float(allai_config.get("vina_box_padding_A", 12.0)),
         vina_box_minimum_size_A=float(
@@ -1104,9 +1112,17 @@ def _design_allai(args, config):
             "fixtures and not scientific designs"
         )
         transport = DeterministicAllAIMockTransport()
+        provider_attempts = lambda: 0
     else:
         if not args.ai_model:
             raise ValueError("AllAI provider mode requires --ai-model")
+        _configure_api_key(args.ai_api_key_env, args.ai_auth_json)
+        batch_dir = (
+            resolve_run_dir(args.exp_id, create=True)
+            / "batches"
+            / args.episode_id
+        )
+        persisted_attempts = _persisted_provider_attempts(batch_dir)
         transport = OpenAICompatibleTransport(
             base_url=args.ai_base_url,
             model=args.ai_model,
@@ -1115,7 +1131,12 @@ def _design_allai(args, config):
             timeout_seconds=float(args.ai_timeout_seconds),
             max_retries=1,
             allow_insecure_http=args.ai_allow_insecure_http,
+            reasoning_effort=args.ai_reasoning_effort,
+            max_output_tokens=args.ai_max_output_tokens,
+            max_wire_attempts=int(args.max_provider_calls),
+            initial_wire_attempts=persisted_attempts,
         )
+        provider_attempts = lambda: transport.wire_attempt_count
 
     objective_descriptions = {
         "reference_druglike": (
@@ -1135,8 +1156,8 @@ def _design_allai(args, config):
         "decision_owner": "AI",
         "scientific_claim_policy": "scores_are_evidence_not_measured_affinity",
     }
-    episode_dir = (
-        resolve_run_dir(args.exp_id, create=True) / "episodes" / args.episode_id
+    batch_dir = (
+        resolve_run_dir(args.exp_id, create=True) / "batches" / args.episode_id
     )
     stage4_mapping = dict(config.get("design", {}).get("stage4", {}))
     stage4_mapping.update({
@@ -1151,23 +1172,167 @@ def _design_allai(args, config):
             ConstraintConfig(**config.get("constraint", {}))
         ),
     )
-    result = pipeline.run(
-        protein_pdb=args.pocket_pdb,
-        reference_ligand=args.reference_ligand,
-        seed_ligand=args.seed_ligand,
-        receptor_pdbqt=args.receptor_pdbqt,
-        episode_id=args.episode_id,
-        output_dir=episode_dir,
-        objective=objective,
-        fragment_guidance=args.fragment_guidance,
-    )
-    logger.info(f"AllAI episode status: {result.status}")
-    logger.info(f"AllAI rounds completed: {result.rounds_completed}")
-    logger.info(f"AllAI trace: {episode_dir / 'generation_trace.json'}")
+    input_provenance.update({
+        "seed_ligand": _optional_file_provenance(args.seed_ligand),
+        "receptor_pdbqt": _optional_file_provenance(args.receptor_pdbqt),
+        "pose_scoring_backend": runtime_config.scoring_backend,
+        "stage4_enabled": runtime_config.stage4_enabled,
+        "provider": {
+            "base_url": args.ai_base_url if not args.allai_mock else "mock",
+            "model": args.ai_model if not args.allai_mock else "deterministic-mock",
+            "wire_api": "responses" if args.no_chat_fallback else "responses_then_optional_chat",
+            "reasoning_effort": args.ai_reasoning_effort,
+            "max_output_tokens": args.ai_max_output_tokens,
+        },
+    })
+
+    def run_episode(episode_id, episode_dir, avoid_smiles, batch_seed, episode_ordinal):
+        episode_result = pipeline.run(
+            protein_pdb=protein_pdb,
+            reference_ligand=reference_ligand,
+            seed_ligand=args.seed_ligand,
+            receptor_pdbqt=args.receptor_pdbqt,
+            episode_id=episode_id,
+            output_dir=episode_dir,
+            objective=objective,
+            fragment_guidance=args.fragment_guidance,
+            avoid_canonical_smiles=avoid_smiles,
+            batch_seed=batch_seed,
+            episode_ordinal=episode_ordinal,
+        )
+        return episode_outcome_from_result(episode_result, episode_dir)
+
+    batch_result = AllAIBatchRunner(
+        config=AllAIBatchConfig(
+            target_count=int(args.target_count),
+            batch_seed=int(args.batch_seed),
+            max_episodes=int(args.max_episodes),
+            max_provider_calls=int(args.max_provider_calls),
+            max_wall_seconds=float(args.max_wall_hours) * 60.0 * 60.0,
+        ),
+        output_dir=batch_dir,
+        episode_id_prefix=args.episode_id,
+        input_provenance=input_provenance,
+        episode_factory=run_episode,
+        provider_attempts=provider_attempts,
+    ).run()
+    logger.info("AllAI batch status: %s", batch_result.status.value)
     logger.info(
-        "Final molecule: %s", result.final_state.molecule.canonical_smiles
+        "Accepted unique molecules: %d/%d",
+        len(batch_result.accepted),
+        args.target_count,
     )
-    return result
+    logger.info("Provider wire attempts: %d", batch_result.provider_attempts)
+    logger.info("AllAI batch manifest: %s", batch_result.manifest_path)
+    for molecule in batch_result.accepted:
+        logger.info(
+            "Accepted molecule %02d: %s",
+            molecule.ordinal,
+            molecule.canonical_isomeric_smiles,
+        )
+    return batch_result
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _optional_file_provenance(value):
+    if value is None:
+        return None
+    path = Path(value).expanduser().resolve(strict=True)
+    return {"path": str(path), "sha256": _file_sha256(path)}
+
+
+def _resolve_allai_inputs(args):
+    selector_used = args.diffdynamic_data_root is not None
+    explicit_used = args.pocket_pdb is not None or args.reference_ligand is not None
+    if selector_used and explicit_used:
+        raise ValueError(
+            "DiffDynamic selector and explicit --pocket-pdb/--reference-ligand are mutually exclusive"
+        )
+    if selector_used:
+        from molego.data.diffdynamic_selection import resolve_diffdynamic_pocket
+
+        selection = resolve_diffdynamic_pocket(
+            data_root=args.diffdynamic_data_root,
+            split=args.dataset_split,
+            pocket_index=int(args.pocket_index),
+        )
+        provenance = {
+            "source": "diffdynamic_selection",
+            "data_root": str(selection.data_root),
+            "split": selection.split,
+            "pocket_index": selection.pocket_index,
+            "dataset_position": selection.dataset_position,
+            "lmdb_key": selection.lmdb_key,
+            "raw_index_position": selection.raw_index_position,
+            "receptor": {
+                "path": str(selection.receptor_path),
+                "sha256": selection.receptor_sha256,
+            },
+            "ligand": {
+                "path": str(selection.ligand_path),
+                "sha256": selection.ligand_sha256,
+            },
+            "split_sha256": selection.split_sha256,
+            "index_sha256": selection.index_sha256,
+            "lmdb_keys_sha256": selection.lmdb_keys_sha256,
+        }
+        return selection.receptor_path, selection.ligand_path, provenance
+    if args.pocket_pdb is None or args.reference_ligand is None:
+        raise ValueError(
+            "AllAI requires either --diffdynamic-data-root or both "
+            "--pocket-pdb and --reference-ligand"
+        )
+    protein = Path(args.pocket_pdb).expanduser().resolve(strict=True)
+    ligand = Path(args.reference_ligand).expanduser().resolve(strict=True)
+    if protein.suffix.lower() != ".pdb":
+        raise ValueError("AllAI requires a protein .pdb for complete-residue clipping")
+    if ligand.suffix.lower() not in {".sdf", ".mol2"}:
+        raise ValueError("AllAI reference ligand must be SDF or MOL2")
+    return protein, ligand, {
+        "source": "explicit_paths",
+        "receptor": {"path": str(protein), "sha256": _file_sha256(protein)},
+        "ligand": {"path": str(ligand), "sha256": _file_sha256(ligand)},
+    }
+
+
+def _configure_api_key(api_key_env: str, auth_json):
+    if os.environ.get(api_key_env):
+        return "environment"
+    if auth_json is None:
+        raise ValueError(
+            f"{api_key_env} is unset; provide --ai-auth-json without placing a key in the repository"
+        )
+    path = Path(auth_json).expanduser().resolve(strict=True)
+    if path.stat().st_size > 1024 * 1024:
+        raise ValueError("AI auth JSON is unexpectedly large")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, Mapping):
+        raise ValueError("AI auth JSON must contain an object")
+    key = payload.get(api_key_env)
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError(f"AI auth JSON has no non-empty {api_key_env} value")
+    os.environ[api_key_env] = key.strip()
+    return "auth_json"
+
+
+def _persisted_provider_attempts(batch_dir: Path) -> int:
+    manifest = batch_dir / "batch_manifest.json"
+    if not manifest.is_file():
+        return 0
+    if manifest.stat().st_size > 10 * 1024 * 1024:
+        raise ValueError("AllAI batch manifest is unexpectedly large")
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    value = payload.get("provider_attempts", 0) if isinstance(payload, Mapping) else 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("AllAI batch manifest has invalid provider_attempts")
+    return value
 
 
 def _parse_pdb_pocket(pdb_path: str, cutoff: float = 10.0) -> dict:
@@ -1346,7 +1511,7 @@ Examples:
         "--checkpoint", type=str, default=None, help="Checkpoint file path"
     )
     design_parser.add_argument(
-        "--pocket-pdb", type=str, required=True, help="Pocket PDB/PDBQT/PT file"
+        "--pocket-pdb", type=str, default=None, help="Pocket PDB/PDBQT/PT file"
     )
     design_parser.add_argument(
         "--reference-ligand",
@@ -1357,6 +1522,16 @@ Examples:
             "required for typed Stage-1 opportunities"
         ),
     )
+    design_parser.add_argument(
+        "--diffdynamic-data-root",
+        type=str,
+        default=None,
+        help="Read-only DiffDynamic data root; selects a split-local pocket",
+    )
+    design_parser.add_argument(
+        "--dataset-split", choices=("train", "val", "test"), default="test"
+    )
+    design_parser.add_argument("--pocket-index", type=int, default=0)
     design_parser.add_argument(
         "--initial-smiles", type=str, default=None, help="Optional starting ligand"
     )
@@ -1405,7 +1580,18 @@ Examples:
     )
     design_parser.add_argument("--ai-model", default=None)
     design_parser.add_argument("--ai-api-key-env", default="OPENAI_API_KEY")
+    design_parser.add_argument(
+        "--ai-auth-json",
+        default=None,
+        help="Local untracked JSON containing the API-key field; never copied to results",
+    )
     design_parser.add_argument("--ai-timeout-seconds", type=float, default=60.0)
+    design_parser.add_argument(
+        "--ai-reasoning-effort",
+        choices=("none", "low", "medium", "high", "xhigh", "max"),
+        default=None,
+    )
+    design_parser.add_argument("--ai-max-output-tokens", type=int, default=None)
     design_parser.add_argument("--no-chat-fallback", action="store_true")
     design_parser.add_argument(
         "--ai-allow-insecure-http",
@@ -1417,6 +1603,16 @@ Examples:
     )
     design_parser.add_argument(
         "--episode-id", type=str, required=True, help="Unique episode identifier"
+    )
+    design_parser.add_argument("--target-count", type=int, default=1)
+    design_parser.add_argument("--batch-seed", type=int, default=42)
+    design_parser.add_argument("--max-episodes", type=int, default=20)
+    design_parser.add_argument("--max-provider-calls", type=int, default=240)
+    design_parser.add_argument("--max-wall-hours", type=float, default=8.0)
+    design_parser.add_argument(
+        "--disable-stage4",
+        action="store_true",
+        help="Skip Stage 4; score the required Stage 3 reconstruction directly",
     )
 
     args = parser.parse_args()

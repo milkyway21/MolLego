@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import io
 import json
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import pytest
 
 from molego.planner.openai_transport import (
     OpenAICompatibleTransport,
+    ProviderWireBudgetExceeded,
     PocketPromptV1,
     StructuredProviderResponse,
 )
@@ -316,3 +317,34 @@ def test_transient_http_errors_retry_with_sanitized_metadata(monkeypatch):
     assert calls == 2
     assert transport.request_log[0]["http_status"] == 503
     assert "never-record-this" not in json.dumps(transport.request_log)
+
+
+def test_wire_budget_counts_network_retries_and_stops_before_next_attempt(monkeypatch):
+    monkeypatch.setenv("MOLEGO_TEST_API_KEY", "never-record-this")
+    calls = 0
+
+    def opener(request, timeout):
+        nonlocal calls
+        calls += 1
+        raise URLError("private network detail")
+
+    transport = OpenAICompatibleTransport(
+        base_url="https://provider.example/v1",
+        model="test-model",
+        api_key_env="MOLEGO_TEST_API_KEY",
+        max_retries=3,
+        max_wire_attempts=2,
+        opener=opener,
+    )
+
+    with pytest.raises(ProviderWireBudgetExceeded):
+        transport.request("propose", _payload())
+
+    assert calls == 2
+    assert transport.wire_attempt_count == 2
+    assert [item["outcome"] for item in transport.request_log] == [
+        "NETWORK_ERROR", "NETWORK_ERROR"
+    ]
+    serialized = json.dumps(transport.request_log)
+    assert "private network detail" not in serialized
+    assert "never-record-this" not in serialized

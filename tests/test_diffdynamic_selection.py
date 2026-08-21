@@ -73,6 +73,7 @@ def test_resolve_diffdynamic_test_zero_uses_lmdb_cursor_order(tmp_path: Path) ->
     assert selection.ligand_path.name == "example_lig.sdf"
     assert len(selection.receptor_sha256) == 64
     assert len(selection.ligand_sha256) == 64
+    assert len(selection.lmdb_keys_sha256) == 64
 
 
 def test_resolver_never_deserializes_lmdb_values(tmp_path: Path) -> None:

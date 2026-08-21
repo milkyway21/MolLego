@@ -20,6 +20,8 @@ __all__ = [
     "OpenAICompatibleTransport",
     "PocketPromptV1",
     "StructuredProviderResponse",
+    "ProviderTransportError",
+    "ProviderWireBudgetExceeded",
     "ResponsesWebSocketTransport",
     "ResponsesWebSocketError",
     "ConversationProbeTokens",
@@ -47,6 +49,10 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "OpenAICompatibleTransport": (".openai_transport", "OpenAICompatibleTransport"),
     "PocketPromptV1": (".openai_transport", "PocketPromptV1"),
     "StructuredProviderResponse": (".openai_transport", "StructuredProviderResponse"),
+    "ProviderTransportError": (".openai_transport", "ProviderTransportError"),
+    "ProviderWireBudgetExceeded": (
+        ".openai_transport", "ProviderWireBudgetExceeded"
+    ),
     "ResponsesWebSocketTransport": (
         ".responses_websocket", "ResponsesWebSocketTransport"
     ),

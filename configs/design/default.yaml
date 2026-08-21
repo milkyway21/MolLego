@@ -15,7 +15,8 @@ allai:
   calls_per_round: 2
   response_retries: 1
   scoring_backend: vina_fixed
-  targetdiff_enabled: true
+  stage4_enabled: false
+  targetdiff_enabled: false
   reference_conformers: 20
   vina_box_padding_A: 12.0
   vina_box_minimum_size_A: 20.0

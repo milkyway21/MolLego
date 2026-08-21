@@ -9,6 +9,12 @@ from .allai_pipeline import (
     AllAIDesignPipeline,
     DeterministicAllAIMockTransport,
 )
+from .allai_batch import (
+    AllAIBatchConfig,
+    AllAIBatchResult,
+    AllAIBatchRunner,
+    AllAIBatchStatus,
+)
 
 __all__ = [
     "InferencePipeline",
@@ -18,4 +24,8 @@ __all__ = [
     "AllAIDesignConfig",
     "AllAIDesignPipeline",
     "DeterministicAllAIMockTransport",
+    "AllAIBatchConfig",
+    "AllAIBatchResult",
+    "AllAIBatchRunner",
+    "AllAIBatchStatus",
 ]
