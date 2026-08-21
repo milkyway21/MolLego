@@ -80,9 +80,21 @@ def test_responses_surface_uses_strict_schema_and_store_false(monkeypatch):
     assert body["store"] is False
     assert body["text"]["format"]["strict"] is True
     assert body["text"]["format"]["schema"]["additionalProperties"] is False
+    assert request.get_header("User-agent") == "MoLego/0.1"
     assert timeout > 0
     assert "do-not-log" not in json.dumps(transport.request_log)
     assert "/v1" not in json.dumps(transport.request_log)
+
+
+@pytest.mark.parametrize("user_agent", ["", " leading", "trailing ", "bad\r\nvalue"])
+def test_provider_user_agent_rejects_unsafe_values(user_agent):
+    with pytest.raises(ValueError, match="user_agent"):
+        OpenAICompatibleTransport(
+            base_url="https://provider.example/v1",
+            model="test-model",
+            api_key_env="MOLEGO_TEST_API_KEY",
+            user_agent=user_agent,
+        )
 
 
 @pytest.mark.parametrize(

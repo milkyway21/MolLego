@@ -101,6 +101,7 @@ def test_websocket_request_uses_responses_event_and_sanitized_log(monkeypatch):
     assert connect_kwargs["additional_headers"]["Authorization"] == (
         "Bearer never-log-this"
     )
+    assert connect_kwargs["user_agent_header"] == "MoLego/0.1"
     body = json.loads(socket.sent[0])
     assert body["type"] == "response.create"
     assert body["stream_id"] == "root"
@@ -111,6 +112,17 @@ def test_websocket_request_uses_responses_event_and_sanitized_log(monkeypatch):
     serialized_log = json.dumps(transport.request_log)
     assert "never-log-this" not in serialized_log
     assert "resp_root_private" not in serialized_log
+
+
+@pytest.mark.parametrize("user_agent", ["", " leading", "trailing ", "bad\nvalue"])
+def test_websocket_user_agent_rejects_unsafe_values(user_agent):
+    with pytest.raises(ValueError, match="user_agent"):
+        ResponsesWebSocketTransport(
+            base_url="https://provider.example/v1",
+            model="gpt-5.6-luna",
+            api_key_env="MOLEGO_TEST_API_KEY",
+            user_agent=user_agent,
+        )
 
 
 def test_websocket_can_fork_one_parent_into_two_interleaved_streams(monkeypatch):

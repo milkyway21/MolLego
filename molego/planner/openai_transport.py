@@ -18,6 +18,7 @@ from ..design.protocol import BranchDecisionType, GraphOperation, PlacementMode
 
 
 _REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
+_DEFAULT_USER_AGENT = "MoLego/0.1"
 
 
 class ProviderTransportError(RuntimeError):
@@ -170,6 +171,7 @@ class OpenAICompatibleTransport:
         max_output_tokens: int | None = None,
         max_wire_attempts: int | None = None,
         initial_wire_attempts: int = 0,
+        user_agent: str = _DEFAULT_USER_AGENT,
         opener: Callable[..., Any] | None = None,
     ) -> None:
         base_url = _validate_base_url(
@@ -198,6 +200,7 @@ class OpenAICompatibleTransport:
             and initial_wire_attempts > max_wire_attempts
         ):
             raise ValueError("initial_wire_attempts cannot exceed max_wire_attempts")
+        user_agent = _validate_user_agent(user_agent)
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key_env = api_key_env
@@ -209,6 +212,7 @@ class OpenAICompatibleTransport:
         self.reasoning_effort = reasoning_effort
         self.max_output_tokens = max_output_tokens
         self.max_wire_attempts = max_wire_attempts
+        self.user_agent = user_agent
         self._wire_attempt_count = initial_wire_attempts
         self._opener = opener or urlopen
         self.request_log: list[dict[str, Any]] = []
@@ -366,6 +370,7 @@ class OpenAICompatibleTransport:
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
+                "User-Agent": self.user_agent,
             },
             method="POST",
         )
@@ -476,6 +481,21 @@ class OpenAICompatibleTransport:
         return OpenAICompatibleTransport._extract_provider_response(
             surface, raw
         ).payload
+
+
+def _validate_user_agent(user_agent: str) -> str:
+    """Reject ambiguous or header-injection-capable User-Agent values."""
+
+    if (
+        not isinstance(user_agent, str)
+        or not 1 <= len(user_agent) <= 256
+        or user_agent != user_agent.strip()
+        or any(not 0x20 <= ord(character) <= 0x7E for character in user_agent)
+    ):
+        raise ValueError(
+            "user_agent must be 1-256 visible ASCII characters without edge spaces"
+        )
+    return user_agent
 
 
 def _validate_base_url(base_url: str, *, allow_insecure_http: bool) -> str:

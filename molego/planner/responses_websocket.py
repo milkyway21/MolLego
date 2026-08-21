@@ -15,8 +15,10 @@ from .openai_transport import (
     OpenAICompatibleTransport,
     StructuredProviderResponse,
     _REASONING_EFFORTS,
+    _DEFAULT_USER_AGENT,
     _validate_base_url,
     _validate_response_id,
+    _validate_user_agent,
 )
 
 
@@ -63,6 +65,7 @@ class ResponsesWebSocketTransport:
         max_response_bytes: int = 4_000_000,
         max_events_per_drain: int = 10_000,
         allow_insecure_http: bool = False,
+        user_agent: str = _DEFAULT_USER_AGENT,
         connector: Callable[..., Any] | None = None,
     ) -> None:
         validated = _validate_base_url(
@@ -84,6 +87,7 @@ class ResponsesWebSocketTransport:
             raise ValueError("request/response limits must be at least 64 bytes")
         if not 1 <= max_events_per_drain <= 100_000:
             raise ValueError("max_events_per_drain must be in [1, 100000]")
+        user_agent = _validate_user_agent(user_agent)
         self.base_url = validated
         self.websocket_url = _responses_websocket_url(validated)
         self.model = model
@@ -95,6 +99,7 @@ class ResponsesWebSocketTransport:
         self.max_request_bytes = max_request_bytes
         self.max_response_bytes = max_response_bytes
         self.max_events_per_drain = max_events_per_drain
+        self.user_agent = user_agent
         self._connector = connector
         self.request_log: list[dict[str, Any]] = []
 
@@ -111,6 +116,7 @@ class ResponsesWebSocketTransport:
         with connector(
             self.websocket_url,
             additional_headers={"Authorization": f"Bearer {api_key}"},
+            user_agent_header=self.user_agent,
             open_timeout=self.timeout_seconds,
             close_timeout=min(self.timeout_seconds, 10.0),
             max_size=self.max_response_bytes,
