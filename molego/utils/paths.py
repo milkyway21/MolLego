@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import os
 import re
 from pathlib import Path
@@ -51,6 +52,40 @@ def resolve_log_dir(exp_id: str | None = None, *, create: bool = True) -> Path:
     if create:
         path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def require_registered_experiment(
+    exp_id: str,
+    *,
+    registry_path: str | Path | None = None,
+    allowed_statuses: tuple[str, ...] = ("planned", "running"),
+) -> dict[str, str]:
+    """Return one runnable registry row or fail before creating run artifacts."""
+
+    normalized = exp_id.strip().upper()
+    if not _EXP_ID_RE.match(normalized):
+        raise ValueError(f"Invalid exp_id {exp_id!r}; expected form EXP-XXX")
+    path = (
+        Path(registry_path)
+        if registry_path is not None
+        else project_root() / "experiments" / "registry.csv"
+    )
+    with path.open(newline="", encoding="utf-8") as handle:
+        matches = [
+            dict(row)
+            for row in csv.DictReader(handle)
+            if row.get("experiment_id", "").strip().upper() == normalized
+        ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"{normalized} must have exactly one registry row; found {len(matches)}"
+        )
+    status = matches[0].get("status", "").strip().lower()
+    if status not in allowed_statuses:
+        raise ValueError(
+            f"{normalized} status {status!r} is not runnable; use a new planned EXP"
+        )
+    return matches[0]
 
 
 def default_data_dir() -> Path:

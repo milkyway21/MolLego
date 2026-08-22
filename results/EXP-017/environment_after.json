@@ -1,0 +1,14 @@
+{
+  "capture": "after_smoke_execution",
+  "captured_at": "2026-08-14T18:22:58.553195+00:00",
+  "conda_prefix": "/opt/miniconda3/envs/molego",
+  "cuda_available": true,
+  "gemmi": "0.7.5",
+  "lilly_medchem_rules": "1.0.1",
+  "meeko": "0.7.1",
+  "python": "3.12.13",
+  "rdkit": "2026.03.4",
+  "torch": "2.11.0+cu128",
+  "torch_cuda_build": "12.8",
+  "vina": "1.2.7"
+}

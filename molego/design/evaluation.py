@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from time import perf_counter
 from typing import Mapping, Protocol, Sequence
 
@@ -33,6 +33,7 @@ class ToolEvaluationOutcome:
     measurements: Mapping[str, Measurement]
     candidate_accepted: bool = True
     rejection_code: str | None = None
+    details: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.candidate_accepted, bool):
@@ -41,6 +42,8 @@ class ToolEvaluationOutcome:
             raise ValueError("rejected outcome requires rejection_code")
         if self.candidate_accepted and self.rejection_code is not None:
             raise ValueError("accepted outcome must not include rejection_code")
+        if not isinstance(self.details, Mapping):
+            raise TypeError("outcome details must be a mapping")
 
 
 class EvaluationTool(Protocol):
@@ -150,6 +153,11 @@ class GeometryConstraintTool:
             rejection_code=(
                 None if result.is_valid else "GEOMETRY_CONSTRAINT_VIOLATION"
             ),
+            details={
+                "violations": list(result.violations),
+                "passed_checks": result.passed_checks,
+                "total_checks": result.total_checks,
+            },
         )
 
 
@@ -233,10 +241,12 @@ class EvaluationScheduler:
                 measurements = dict(raw_outcome.measurements)
                 candidate_accepted = raw_outcome.candidate_accepted
                 rejection_code = raw_outcome.rejection_code
+                details = dict(raw_outcome.details)
             else:
                 measurements = dict(raw_outcome)
                 candidate_accepted = True
                 rejection_code = None
+                details = {}
             return ToolResult(
                 tool_name=tool.name,
                 tool_version=tool.version,
@@ -247,6 +257,7 @@ class EvaluationScheduler:
                 rejection_code=rejection_code,
                 measurements=measurements,
                 duration_ms=(perf_counter() - start) * 1000.0,
+                details=details,
             )
         except ToolDependencyUnavailable:
             status = ToolStatus.SKIPPED_DEPENDENCY

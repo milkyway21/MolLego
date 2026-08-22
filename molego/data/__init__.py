@@ -32,6 +32,8 @@ __all__ = [
     "GlideXPPackage",
     "GlideXPSupervisedDataset",
     "PoseMode",
+    "DiffDynamicPocketSelection",
+    "resolve_diffdynamic_pocket",
 ]
 
 
@@ -90,6 +92,16 @@ def __getattr__(name: str):
         from molego.data.dataset import PseudoTrajectoryBuilder
 
         return PseudoTrajectoryBuilder
+    if name in ("DiffDynamicPocketSelection", "resolve_diffdynamic_pocket"):
+        from molego.data.diffdynamic_selection import (
+            DiffDynamicPocketSelection,
+            resolve_diffdynamic_pocket,
+        )
+
+        return {
+            "DiffDynamicPocketSelection": DiffDynamicPocketSelection,
+            "resolve_diffdynamic_pocket": resolve_diffdynamic_pocket,
+        }[name]
     if name in ("AtomRecord", "INTERACTION_TYPES", "annotate_native_interactions"):
         from molego.data.interaction_annotations import (
             AtomRecord,

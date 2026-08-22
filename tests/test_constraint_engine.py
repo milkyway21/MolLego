@@ -38,6 +38,38 @@ class TestValenceChecker:
         )
         assert len(violations) == 0  # C=2, N=2, O=2
 
+    def test_protocol_aromatic_bond_order_is_not_counted_as_quadruple(self):
+        violations = ValenceChecker.check(
+            [6] * 6,
+            [
+                (0, 1, 4),
+                (1, 2, 4),
+                (2, 3, 4),
+                (3, 4, 4),
+                (4, 5, 4),
+                (5, 0, 4),
+            ],
+        )
+
+        assert violations == []
+
+    def test_fused_aromatic_atom_with_three_aromatic_edges_is_not_overvalent(self):
+        from rdkit import Chem
+
+        mol = Chem.MolFromSmiles("c1ccc2ccccc2c1")
+        assert mol is not None
+        atom_types = [atom.GetAtomicNum() for atom in mol.GetAtoms()]
+        bonds = [
+            (
+                bond.GetBeginAtomIdx(),
+                bond.GetEndAtomIdx(),
+                4 if bond.GetIsAromatic() else int(bond.GetBondTypeAsDouble()),
+            )
+            for bond in mol.GetBonds()
+        ]
+
+        assert ValenceChecker.check(atom_types, bonds) == []
+
 
 class TestActionMask:
     def test_invalid_state_allows_only_terminate(self):
@@ -329,6 +361,23 @@ class TestGeometryEnergyConstraintEngine:
         result = engine.validate(types, coords, bonds)
         assert result.conformational_energy >= 0
         assert result.strain_energy >= 0
+
+    def test_rdkit_optimized_substituted_fused_aromatic_is_not_false_rejected(self):
+        from rdkit import Chem
+        from molego.constructor.action_executor import snapshot_from_mol
+
+        snapshot = snapshot_from_mol(
+            Chem.MolFromSmiles("N#Cc1ccc2[nH]c(-c3ccccc3)nc2c1")
+        )
+        engine = GeometryEnergyConstraintEngine()
+
+        result = engine.validate(
+            list(snapshot.atom_numbers),
+            torch.tensor(snapshot.coordinates, dtype=torch.float32),
+            list(snapshot.bonds),
+        )
+
+        assert result.is_valid, result.violations
 
     def test_mask_invalid_actions(self):
         engine = GeometryEnergyConstraintEngine()

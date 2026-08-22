@@ -19,6 +19,13 @@ __all__ = [
     "ScriptedPlannerBackend",
     "OpenAICompatibleTransport",
     "PocketPromptV1",
+    "StructuredProviderResponse",
+    "ProviderTransportError",
+    "ProviderWireBudgetExceeded",
+    "ResponsesWebSocketTransport",
+    "ResponsesWebSocketError",
+    "ConversationProbeTokens",
+    "run_provider_conversation_conformance",
     "TamGenActionGenerator",
     "load_tamgen_checkpoint",
     "ArchitectPlanner",
@@ -41,6 +48,23 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "ScriptedPlannerBackend": (".backends", "ScriptedPlannerBackend"),
     "OpenAICompatibleTransport": (".openai_transport", "OpenAICompatibleTransport"),
     "PocketPromptV1": (".openai_transport", "PocketPromptV1"),
+    "StructuredProviderResponse": (".openai_transport", "StructuredProviderResponse"),
+    "ProviderTransportError": (".openai_transport", "ProviderTransportError"),
+    "ProviderWireBudgetExceeded": (
+        ".openai_transport", "ProviderWireBudgetExceeded"
+    ),
+    "ResponsesWebSocketTransport": (
+        ".responses_websocket", "ResponsesWebSocketTransport"
+    ),
+    "ResponsesWebSocketError": (
+        ".responses_websocket", "ResponsesWebSocketError"
+    ),
+    "ConversationProbeTokens": (
+        ".provider_conformance", "ConversationProbeTokens"
+    ),
+    "run_provider_conversation_conformance": (
+        ".provider_conformance", "run_provider_conversation_conformance"
+    ),
     "TamGenActionGenerator": (".tamgen_ar", "TamGenActionGenerator"),
     "load_tamgen_checkpoint": (".tamgen_ar", "load_tamgen_checkpoint"),
     "ArchitectPlanner": (".architect", "ArchitectPlanner"),

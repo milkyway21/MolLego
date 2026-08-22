@@ -44,6 +44,20 @@ pip install --no-deps -e .
 | [`../pyproject.toml`](../pyproject.toml) | 包元数据与可选依赖组 |
 | `environment.yml` | conda 环境说明 |
 
+## MoLego-AllAI tools
+
+AllAI uses this same `molego` environment; do not create a second environment.
+The declaration pins Vina 1.2.7, Meeko 0.7.1, Gemmi 0.7.5 (a required Meeko
+runtime import), `websockets>=12,<18` for bounded Responses WebSocket provider
+tests, and the conda-forge `lilly-medchem-rules` 1.0.1 binaries.
+Lilly is not a Python/PyPI distribution, so it is intentionally declared only
+in `environment.yml`.
+
+Dry-run dependency resolution before updates and confirm that Python, RDKit and
+`torch 2.11.0+cu128` are not replaced. The AllAI path uses Meeko-generated
+PDBQT plus `Vina.score()` at frozen coordinates; it does not call docking or
+optimization.
+
 ## Hardware notes
 
 - 本机开发/smoke：单卡 RTX 5080，Hydra `gpus: 1`，batch 已下调

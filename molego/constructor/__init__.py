@@ -10,6 +10,11 @@ from .structure_refiner import (
     TargetDiffRefinementBackend,
 )
 from .targetdiff_backend import DiffDynamicTargetDiffBackend
+from .pocket_access import (
+    PocketAccessibilityReport,
+    PocketIngressGeometry,
+    check_sidechain_ingress,
+)
 
 __all__ = [
     "GeometryEnergyConstraintEngine",
@@ -22,4 +27,7 @@ __all__ = [
     "Stage4StructureRefiner",
     "TargetDiffRefinementBackend",
     "DiffDynamicTargetDiffBackend",
+    "PocketAccessibilityReport",
+    "PocketIngressGeometry",
+    "check_sidechain_ingress",
 ]

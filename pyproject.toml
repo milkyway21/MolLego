@@ -46,12 +46,19 @@ train = [
 chem = [
     "rdkit>=2023.9.1",
 ]
+allai = [
+    "lmdb>=2.0.0,<3.0.0",
+    "vina==1.2.7",
+    "meeko==0.7.1",
+    "gemmi==0.7.5",
+    "websockets>=12.0,<18.0",
+]
 dev = [
     "pytest>=7.0.0",
     "molego[web,train,chem]",
 ]
 all = [
-    "molego[web,train,chem]",
+    "molego[web,train,chem,allai]",
 ]
 
 [project.scripts]

@@ -64,6 +64,14 @@ results/**/checkpoints/**
 !results/**/checkpoints/.gitkeep
 results/local_dev/logs/**
 !results/local_dev/logs/.gitkeep
+
+# Local AllAI/API transcripts and generated artifacts
+results/local_dev/**
+!results/local_dev/.gitkeep
+
+# User-provided contact/reference data
+data/contact/**
+!data/contact/.gitkeep
 checkpoints/
 logs/
 

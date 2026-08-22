@@ -9,6 +9,7 @@ MMFF94s (or UFF fallback) minimization while the molecular graph remains fixed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from itertools import permutations, product
 import math
 from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
@@ -30,12 +31,15 @@ class PocketGeometry:
     atom_numbers: tuple[int, ...]
     coordinates: tuple[tuple[float, float, float], ...]
     features: tuple[tuple[float, ...], ...] = ()
+    residue_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if len(self.atom_numbers) != len(self.coordinates):
             raise ValueError("pocket atom numbers and coordinates must match")
         if self.features and len(self.features) != len(self.atom_numbers):
             raise ValueError("pocket features and atoms must match")
+        if self.residue_ids and len(self.residue_ids) != len(self.atom_numbers):
+            raise ValueError("pocket residue ids and atoms must match")
         if any(number <= 0 for number in self.atom_numbers):
             raise ValueError("pocket atomic numbers must be positive")
         coordinates = np.asarray(self.coordinates, dtype=float)
@@ -44,6 +48,155 @@ class PocketGeometry:
             or not np.isfinite(coordinates).all()
         ):
             raise ValueError("pocket coordinates must be finite (N, 3) values")
+
+
+def pocket_clash_metrics(
+    ligand_atom_numbers: Sequence[int],
+    ligand_coordinates: Sequence[Sequence[float]],
+    pocket: PocketGeometry,
+    *,
+    ratio_threshold: float = 0.75,
+) -> dict[str, float | int | None]:
+    """Measure protein-ligand VDW overlap for one fixed heavy-atom pose."""
+    if ratio_threshold <= 0 or not math.isfinite(ratio_threshold):
+        raise ValueError("ratio_threshold must be finite and positive")
+    ligand_positions = np.asarray(ligand_coordinates, dtype=float)
+    if ligand_positions.shape != (len(ligand_atom_numbers), 3):
+        raise ValueError("ligand coordinates must be finite (N, 3) values")
+    if not np.isfinite(ligand_positions).all():
+        raise ValueError("ligand coordinates must be finite (N, 3) values")
+    if not ligand_atom_numbers or not pocket.atom_numbers:
+        return {
+            "clash_count": 0,
+            "min_vdw_ratio": None,
+            "overlap_penalty": 0.0,
+            "ratio_threshold": float(ratio_threshold),
+        }
+    table = Chem.GetPeriodicTable()
+    ligand_radii = np.asarray(
+        [table.GetRvdw(int(number)) for number in ligand_atom_numbers], dtype=float
+    )
+    pocket_radii = np.asarray(
+        [table.GetRvdw(int(number)) for number in pocket.atom_numbers], dtype=float
+    )
+    pocket_positions = np.asarray(pocket.coordinates, dtype=float)
+    distances = np.linalg.norm(
+        ligand_positions[:, None, :] - pocket_positions[None, :, :], axis=2
+    )
+    ratios = distances / (ligand_radii[:, None] + pocket_radii[None, :])
+    overlaps = np.maximum(0.0, ratio_threshold - ratios)
+    return {
+        "clash_count": int(np.count_nonzero(overlaps > 0.0)),
+        "min_vdw_ratio": float(ratios.min()),
+        "overlap_penalty": float(np.square(overlaps).sum()),
+        "ratio_threshold": float(ratio_threshold),
+    }
+
+
+def _principal_axes(coordinates: np.ndarray) -> np.ndarray:
+    centered = coordinates - coordinates.mean(axis=0)
+    if len(coordinates) < 2 or np.linalg.norm(centered) <= 1.0e-12:
+        return np.eye(3, dtype=float)
+    _, _, right = np.linalg.svd(centered, full_matrices=False)
+    axes = right.T
+    if np.linalg.det(axes) < 0:
+        axes[:, -1] *= -1.0
+    return axes
+
+
+def _proper_axis_mappings() -> tuple[np.ndarray, ...]:
+    matrices: list[np.ndarray] = []
+    for order in permutations(range(3)):
+        for signs in product((-1.0, 1.0), repeat=3):
+            matrix = np.zeros((3, 3), dtype=float)
+            for row, column in enumerate(order):
+                matrix[row, column] = signs[row]
+            if np.linalg.det(matrix) > 0.5:
+                matrices.append(matrix)
+    return tuple(matrices)
+
+
+def resolve_initial_rigid_pose(
+    snapshot: MoleculeSnapshot,
+    pocket: PocketGeometry,
+    reference_coordinates: Sequence[Sequence[float]],
+    *,
+    ratio_threshold: float = 0.75,
+) -> tuple[MoleculeSnapshot, dict[str, Any]]:
+    """Rotate a first scaffold onto reference pose axes to minimize clashes."""
+    positions = np.asarray(snapshot.coordinates, dtype=float)
+    reference = np.asarray(reference_coordinates, dtype=float)
+    before = pocket_clash_metrics(
+        snapshot.atom_numbers,
+        snapshot.coordinates,
+        pocket,
+        ratio_threshold=ratio_threshold,
+    )
+    if (
+        positions.shape != (len(snapshot.atom_numbers), 3)
+        or reference.ndim != 2
+        or reference.shape[1:] != (3,)
+        or len(positions) < 2
+        or len(reference) < 2
+    ):
+        return snapshot, {
+            "adjusted": False,
+            "strategy": "reference_principal_axes_24",
+            "before": before,
+            "after": before,
+            "candidate_orientations": 1,
+        }
+    centroid = positions.mean(axis=0)
+    centered = positions - centroid
+    ligand_axes = _principal_axes(positions)
+    reference_axes = _principal_axes(reference)
+    candidates: list[np.ndarray] = [positions.copy()]
+    for mapping in _proper_axis_mappings():
+        rotation = reference_axes @ mapping @ ligand_axes.T
+        candidates.append(centered @ rotation.T + centroid)
+
+    def rank(candidate: np.ndarray) -> tuple[int, float, float]:
+        metrics = pocket_clash_metrics(
+            snapshot.atom_numbers,
+            candidate,
+            pocket,
+            ratio_threshold=ratio_threshold,
+        )
+        rmsd = float(np.sqrt(np.mean(np.square(candidate - positions).sum(axis=1))))
+        return (
+            int(metrics["clash_count"]),
+            float(metrics["overlap_penalty"]),
+            rmsd,
+        )
+
+    best_index, best_positions = min(
+        enumerate(candidates), key=lambda item: rank(item[1])
+    )
+    after = pocket_clash_metrics(
+        snapshot.atom_numbers,
+        best_positions,
+        pocket,
+        ratio_threshold=ratio_threshold,
+    )
+    adjusted = best_index != 0 and rank(best_positions) < rank(positions)
+    resolved = (
+        replace(
+            snapshot,
+            coordinates=tuple(
+                tuple(float(value) for value in row) for row in best_positions
+            ),
+        )
+        if adjusted
+        else snapshot
+    )
+    return resolved, {
+        "adjusted": adjusted,
+        "strategy": "reference_principal_axes_24",
+        "before": before,
+        "after": after,
+        "candidate_orientations": len(candidates),
+        "selected_orientation": int(best_index),
+    }
 
 
 @dataclass(frozen=True)
@@ -174,6 +327,197 @@ class Stage4StructureRefiner:
         metadata = dict(state.metadata)
         metadata["stage4"] = result.to_dict()
         return replace(state, molecule=result.refined_snapshot, metadata=metadata)
+
+    def repair_growth(
+        self,
+        snapshot: MoleculeSnapshot,
+        *,
+        fixed_atom_count: int,
+    ) -> Stage4RefinementResult:
+        """Relax only newly added atoms while keeping the placed parent exact."""
+
+        heavy_count = len(snapshot.atom_numbers)
+        if not 0 < fixed_atom_count < heavy_count:
+            raise ValueError("fixed_atom_count must identify a non-empty proper prefix")
+        try:
+            mol = self._molecule_with_coordinates(snapshot)
+            input_positions = self._heavy_positions(mol)
+            work = Chem.AddHs(Chem.Mol(mol), addCoords=True)
+            force_field_name = self.config.force_field
+            factory = self._force_field_factory(work, force_field_name)
+            if factory is None and force_field_name != "UFF":
+                force_field_name = "UFF"
+                factory = self._force_field_factory(work, force_field_name)
+            if factory is None:
+                raise ValueError("no force-field parameters available")
+
+            energy_before = float(factory().CalcEnergy())
+            optimizer = factory()
+            for atom_index in range(fixed_atom_count):
+                optimizer.AddFixedPoint(atom_index)
+            status_code = optimizer.Minimize(
+                self.config.max_iterations,
+                self.config.force_tolerance,
+                self.config.energy_tolerance,
+            )
+            optimized_energy_after = float(factory().CalcEnergy())
+            optimized_positions = np.asarray(
+                [
+                    list(work.GetConformer().GetAtomPosition(index))
+                    for index in range(heavy_count)
+                ],
+                dtype=float,
+            )
+        except Exception:
+            return self._unchanged(
+                snapshot,
+                "growth_repair_failed",
+                rejection_reasons=("force_field_optimization_failed",),
+                diffusion={
+                    **self._diffusion_disabled(),
+                    "skip_reason": "growth_repair_force_field_only",
+                },
+            )
+
+        # Fixed points should be bitwise stable in RDKit, but explicitly restore
+        # the authoritative parent coordinates before reporting or validating.
+        optimized_positions[:fixed_atom_count] = input_positions[:fixed_atom_count]
+        output_positions = optimized_positions.copy()
+        energy_after = optimized_energy_after
+        optimization_fraction = 1.0
+
+        def safety_metrics(positions: np.ndarray):
+            rmsd = self._direct_rmsd(input_positions, positions)
+            stereo = self._stereochemistry_preserved(mol, positions)
+            clashes = self._clash_metrics(snapshot.atom_numbers, positions)
+            return rmsd, stereo, clashes
+
+        clash_before = self._clash_metrics(snapshot.atom_numbers, input_positions)
+        raw_rmsd, raw_stereo, raw_clash_after = safety_metrics(output_positions)
+        raw_is_safe = (
+            raw_rmsd <= self.config.max_heavy_atom_rmsd
+            and raw_stereo[0]
+            and not self._clashes_worsened(clash_before, raw_clash_after)
+        )
+        if not raw_is_safe:
+            # Backtrack only the new atoms along the deterministic optimization
+            # path.  This preserves the exact parent pose while finding the
+            # furthest low-energy point that does not worsen protein clashes or
+            # stereochemistry.
+            for step in range(9, 0, -1):
+                fraction = step / 10.0
+                candidate_positions = input_positions.copy()
+                candidate_positions[fixed_atom_count:] = (
+                    input_positions[fixed_atom_count:]
+                    + fraction
+                    * (
+                        optimized_positions[fixed_atom_count:]
+                        - input_positions[fixed_atom_count:]
+                    )
+                )
+                candidate_rmsd, candidate_stereo, candidate_clashes = (
+                    safety_metrics(candidate_positions)
+                )
+                if (
+                    candidate_rmsd > self.config.max_heavy_atom_rmsd
+                    or not candidate_stereo[0]
+                    or self._clashes_worsened(clash_before, candidate_clashes)
+                ):
+                    continue
+                candidate_work = Chem.Mol(work)
+                candidate_conformer = candidate_work.GetConformer()
+                for index, coordinate in enumerate(candidate_positions):
+                    candidate_conformer.SetAtomPosition(index, coordinate)
+                candidate_factory = self._force_field_factory(
+                    candidate_work, force_field_name
+                )
+                if candidate_factory is None:
+                    continue
+                candidate_energy = float(candidate_factory().CalcEnergy())
+                if (
+                    not math.isfinite(candidate_energy)
+                    or candidate_energy
+                    > energy_before + self.config.energy_acceptance_tolerance
+                ):
+                    continue
+                output_positions = candidate_positions
+                energy_after = candidate_energy
+                optimization_fraction = fraction
+                break
+
+        converged = status_code == 0
+        pose_rmsd = self._direct_rmsd(input_positions, output_positions)
+        max_new_displacement = float(
+            np.linalg.norm(
+                output_positions[fixed_atom_count:]
+                - input_positions[fixed_atom_count:],
+                axis=1,
+            ).max(initial=0.0)
+        )
+        stereo_preserved, stereocenter_count, stereobond_count = self._stereochemistry_preserved(
+            mol, output_positions
+        )
+        clash_after = self._clash_metrics(snapshot.atom_numbers, output_positions)
+        reasons: list[str] = []
+        if self.config.require_convergence and not converged:
+            reasons.append("force_field_not_converged")
+        if energy_after > energy_before + self.config.energy_acceptance_tolerance:
+            reasons.append("force_field_energy_increased")
+        if pose_rmsd > self.config.max_heavy_atom_rmsd:
+            reasons.append("pose_drift_exceeds_limit")
+        if not stereo_preserved:
+            reasons.append("stereochemistry_changed")
+        if self._clashes_worsened(clash_before, clash_after):
+            reasons.append("pocket_clashes_worsened")
+
+        metrics: dict[str, float | int | bool | str | None] = {
+            "force_field": force_field_name,
+            "force_field_status_code": status_code,
+            "force_field_converged": converged,
+            "energy_before_kcal_mol": energy_before,
+            "energy_after_kcal_mol": energy_after,
+            "energy_delta_kcal_mol": energy_after - energy_before,
+            "optimized_energy_after_kcal_mol": optimized_energy_after,
+            "optimization_fraction": optimization_fraction,
+            "backtracked_for_safety": optimization_fraction < 1.0,
+            "heavy_atom_rmsd_angstrom": pose_rmsd,
+            "max_new_atom_displacement_angstrom": max_new_displacement,
+            "fixed_parent_atoms": fixed_atom_count,
+            "parent_coordinates_preserved": True,
+            "pocket_clash_count_before": clash_before[0],
+            "pocket_clash_count_after": clash_after[0],
+            "min_protein_ligand_vdw_ratio_before": clash_before[1],
+            "min_protein_ligand_vdw_ratio_after": clash_after[1],
+            "topology_preserved": True,
+            "stereochemistry_preserved": stereo_preserved,
+            "specified_stereocenters": stereocenter_count,
+            "specified_stereobonds": stereobond_count,
+        }
+        diffusion = {
+            **self._diffusion_disabled(),
+            "skip_reason": "growth_repair_force_field_only",
+        }
+        if reasons:
+            return self._unchanged(
+                snapshot,
+                "retained_input",
+                rejection_reasons=tuple(reasons),
+                diffusion=diffusion,
+                metrics=metrics,
+            )
+        repaired = replace(
+            snapshot,
+            coordinates=tuple(
+                tuple(float(value) for value in row) for row in output_positions
+            ),
+        )
+        return Stage4RefinementResult(
+            refined_snapshot=repaired,
+            accepted=True,
+            status="growth_repaired",
+            metrics=metrics,
+            diffusion=diffusion,
+        )
 
     def refine(self, snapshot: MoleculeSnapshot) -> Stage4RefinementResult:
         """Propose, locally relax, validate, and conditionally accept coordinates."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import math
 
 from rdkit import Chem
 from rdkit.Chem import AllChem
@@ -17,6 +18,7 @@ from ..design.protocol import (
     MolecularAction,
     MoleculeSnapshot,
 )
+from .constraint_engine import BondGeometryValidator
 
 
 class ActionExecutionError(ValueError):
@@ -43,18 +45,29 @@ def _mol_from_snapshot(snapshot: MoleculeSnapshot) -> Chem.Mol:
     if mol is None:
         raise InvalidStructureError("parent molecule cannot be parsed")
     if snapshot.atom_mapped_smiles:
-        # Removing atom maps through a non-canonical SMILES round trip keeps
-        # snapshot atom order while restoring ordinary implicit-H semantics.
-        # Clearing explicit H counts directly would incorrectly turn aromatic
-        # [nH] atoms into pyridine-like [n] atoms.
+        atom_maps = [atom.GetAtomMapNum() for atom in mol.GetAtoms()]
+        expected_maps = list(range(1, mol.GetNumAtoms() + 1))
+        if sorted(atom_maps) != expected_maps:
+            raise InvalidStructureError(
+                "parent atom mapping is not a complete 1-based permutation"
+            )
+        # SMILES branch traversal is not the snapshot atom order. Restore the
+        # explicit 1-based atom-map order before pairing the graph with the
+        # snapshot coordinates retained by AllAI Stage3.
+        mol = Chem.RenumberAtoms(
+            mol,
+            sorted(range(mol.GetNumAtoms()), key=lambda index: atom_maps[index]),
+        )
         for atom in mol.GetAtoms():
             atom.SetAtomMapNum(0)
-        unmapped_smiles = Chem.MolToSmiles(
-            mol, canonical=False, isomericSmiles=True
-        )
-        mol = Chem.MolFromSmiles(unmapped_smiles)
-        if mol is None:
-            raise InvalidStructureError("parent atom mapping cannot be removed")
+            is_aromatic_nh = (
+                atom.GetIsAromatic()
+                and atom.GetAtomicNum() == 7
+                and atom.GetNumExplicitHs() > 0
+            )
+            if not is_aromatic_nh:
+                atom.SetNumExplicitHs(0)
+                atom.SetNoImplicit(False)
     try:
         Chem.SanitizeMol(mol)
     except Exception as exc:
@@ -130,9 +143,102 @@ def _embed_heavy_atoms(mol: Chem.Mol) -> tuple[tuple[float, float, float], ...]:
     )
 
 
+def _cross(
+    left: tuple[float, float, float], right: tuple[float, float, float]
+) -> tuple[float, float, float]:
+    return (
+        left[1] * right[2] - left[2] * right[1],
+        left[2] * right[0] - left[0] * right[2],
+        left[0] * right[1] - left[1] * right[0],
+    )
+
+
+def _dot(
+    left: tuple[float, float, float], right: tuple[float, float, float]
+) -> float:
+    return sum(left[index] * right[index] for index in range(3))
+
+
+def _unit(vector: tuple[float, float, float]) -> tuple[float, float, float]:
+    norm = math.sqrt(_dot(vector, vector))
+    if norm <= 1.0e-12:
+        raise ValueError("cannot normalize a zero vector")
+    return tuple(value / norm for value in vector)
+
+
+def _rotate_axis_angle(
+    vector: tuple[float, float, float],
+    axis: tuple[float, float, float],
+    cosine: float,
+    sine: float,
+) -> tuple[float, float, float]:
+    cross = _cross(axis, vector)
+    projection = _dot(axis, vector)
+    return tuple(
+        vector[index] * cosine
+        + cross[index] * sine
+        + axis[index] * projection * (1.0 - cosine)
+        for index in range(3)
+    )
+
+
+def _rotate_from_to(
+    vector: tuple[float, float, float],
+    source: tuple[float, float, float],
+    target: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    source_unit = _unit(source)
+    target_unit = _unit(target)
+    cosine = max(-1.0, min(1.0, _dot(source_unit, target_unit)))
+    cross = _cross(source_unit, target_unit)
+    sine = math.sqrt(_dot(cross, cross))
+    if sine > 1.0e-10:
+        axis = tuple(value / sine for value in cross)
+        return _rotate_axis_angle(vector, axis, cosine, sine)
+    if cosine > 0.0:
+        return vector
+    trial = (1.0, 0.0, 0.0)
+    if abs(source_unit[0]) > 0.9:
+        trial = (0.0, 1.0, 0.0)
+    axis = _unit(_cross(source_unit, trial))
+    return _rotate_axis_angle(vector, axis, -1.0, 0.0)
+
+
+def _orient_coordinates(
+    coords: list[tuple[float, float, float]],
+    *,
+    anchor: int,
+    movable: tuple[int, ...],
+    direction: tuple[float, float, float],
+    dihedral_deg: float | None,
+) -> None:
+    orientation_atom = next((index for index in movable if index != anchor), None)
+    if orientation_atom is None:
+        return
+    origin = coords[anchor]
+    source = tuple(
+        coords[orientation_atom][axis] - origin[axis] for axis in range(3)
+    )
+    if math.sqrt(_dot(source, source)) <= 1.0e-10:
+        return
+    target = _unit(direction)
+    angle = math.radians(float(dihedral_deg or 0.0))
+    for index in movable:
+        if index == anchor:
+            continue
+        relative = tuple(coords[index][axis] - origin[axis] for axis in range(3))
+        rotated = _rotate_from_to(relative, source, target)
+        if abs(angle) > 1.0e-12:
+            rotated = _rotate_axis_angle(
+                rotated, target, math.cos(angle), math.sin(angle)
+            )
+        coords[index] = tuple(origin[axis] + rotated[axis] for axis in range(3))
+
+
 def snapshot_from_mol(
     mol: Chem.Mol,
     properties: dict[str, float] | None = None,
+    coordinates: tuple[tuple[float, float, float], ...] | None = None,
 ) -> MoleculeSnapshot:
     """Create a stable, atom-index-preserving protocol snapshot."""
     mol = _sanitize(Chem.Mol(mol))
@@ -155,7 +261,11 @@ def snapshot_from_mol(
         atom_mapped_smiles=atom_mapped_smiles,
         atom_numbers=tuple(atom.GetAtomicNum() for atom in mol.GetAtoms()),
         bonds=tuple(bonds),
-        coordinates=_embed_heavy_atoms(mol),
+        coordinates=(
+            coordinates
+            if coordinates is not None and len(coordinates) == mol.GetNumAtoms()
+            else _embed_heavy_atoms(mol)
+        ),
         attachment_atoms=attachment_atoms,
         properties=dict(properties or {}),
     )
@@ -220,12 +330,15 @@ class MolecularActionExecutor:
 
         try:
             mol = self._execute_graph_edit(parent_state.molecule, action)
+            coordinates = self._coordinates_after_edit(
+                parent_state.molecule, action, mol
+            )
             child = DesignState(
                 branch_id=child_branch_id,
                 parent_branch_id=parent_state.branch_id,
                 step=parent_state.step + 1,
                 status=BranchStatus.ACTIVE,
-                molecule=snapshot_from_mol(mol),
+                molecule=snapshot_from_mol(mol, coordinates=coordinates),
                 pocket=parent_state.pocket,
                 history_summary=parent_state.history_summary
                 + (f"{action.chemical_action.value}:{action.proposal_id}",),
@@ -341,6 +454,109 @@ class MolecularActionExecutor:
             )
 
         raise ActionExecutionError(f"unsupported graph operation: {action.operation}")
+
+    @staticmethod
+    def _coordinates_after_edit(
+        parent: MoleculeSnapshot,
+        action: MolecularAction,
+        edited: Chem.Mol,
+    ) -> tuple[tuple[float, float, float], ...]:
+        """Preserve parent coordinates and place only newly created atoms."""
+
+        embedded = _embed_heavy_atoms(edited)
+        if not embedded:
+            return ()
+        coords = [tuple(value) for value in embedded]
+        hint = action.placement_hint
+        if hint is None:
+            # Preserve the established learned-planner behavior. Coordinate
+            # preservation is activated by the schema-1.3 AllAI placement
+            # contract, whose responses always require a placement hint.
+            return tuple(coords)
+        parent_count = len(parent.atom_numbers)
+        has_parent_coordinates = (
+            parent_count > 0 and len(parent.coordinates) == parent_count
+        )
+        if has_parent_coordinates:
+            coords[:parent_count] = list(parent.coordinates)
+
+        target = tuple(float(value) for value in hint.target_xyz)
+
+        if parent_count == 0:
+            if action.operation == GraphOperation.ATTACH_FRAGMENT:
+                _, anchor = _prepare_fragment(
+                    action.fragment_smiles or "", action.fragment_atom
+                )
+            else:
+                anchor = min(max(action.fragment_atom, 0), len(coords) - 1)
+            _orient_coordinates(
+                coords,
+                anchor=anchor,
+                movable=tuple(range(len(coords))),
+                direction=hint.direction,
+                dihedral_deg=hint.dihedral_deg,
+            )
+            centroid = tuple(
+                sum(coord[axis] for coord in coords) / len(coords)
+                for axis in range(3)
+            )
+            delta = tuple(target[axis] - centroid[axis] for axis in range(3))
+            coords = [
+                tuple(coord[axis] + delta[axis] for axis in range(3))
+                for coord in coords
+            ]
+            return tuple(coords)
+
+        if len(coords) <= parent_count:
+            return tuple(coords)
+        if action.operation == GraphOperation.ATTACH_FRAGMENT:
+            _, fragment_anchor = _prepare_fragment(
+                action.fragment_smiles or "", action.fragment_atom
+            )
+            anchor = parent_count + fragment_anchor
+            if action.parent_atom is None:
+                return tuple(coords)
+            parent_anchor = tuple(coords[action.parent_atom])
+            toward_target = tuple(
+                target[axis] - parent_anchor[axis] for axis in range(3)
+            )
+            if math.sqrt(_dot(toward_target, toward_target)) <= 1.0e-8:
+                toward_target = tuple(float(value) for value in hint.direction)
+            direction_to_target = _unit(toward_target)
+            parent_atomic_num = edited.GetAtomWithIdx(
+                action.parent_atom
+            ).GetAtomicNum()
+            fragment_atomic_num = edited.GetAtomWithIdx(anchor).GetAtomicNum()
+            _, _, ideal_bond_length = (
+                BondGeometryValidator.get_expected_bond_length(
+                    parent_atomic_num,
+                    fragment_atomic_num,
+                    action.bond_type,
+                )
+            )
+            target = tuple(
+                parent_anchor[axis]
+                + direction_to_target[axis] * ideal_bond_length
+                for axis in range(3)
+            )
+        else:
+            anchor = parent_count
+        source = coords[anchor]
+        delta = tuple(target[axis] - source[axis] for axis in range(3))
+        for index in range(parent_count, len(coords)):
+            coord = coords[index]
+            coords[index] = tuple(
+                coord[axis] + delta[axis] for axis in range(3)
+            )
+        coords[anchor] = target
+        _orient_coordinates(
+            coords,
+            anchor=anchor,
+            movable=tuple(range(parent_count, len(coords))),
+            direction=hint.direction,
+            dihedral_deg=hint.dihedral_deg,
+        )
+        return tuple(coords)
 
     @staticmethod
     def _check_atom(mol: Chem.Mol, index: int, field: str) -> None:

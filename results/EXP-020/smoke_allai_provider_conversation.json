@@ -1,0 +1,16 @@
+{
+  "checks": {},
+  "created_at": "2026-08-21T10:33:16.528223+00:00",
+  "exception": {
+    "code": "1011",
+    "type": "ConnectionClosedError"
+  },
+  "experiment_id": "EXP-020",
+  "limitations": [
+    "provider conformance did not complete",
+    "no molecule generation, docking, affinity or activity evaluation"
+  ],
+  "schema_version": "1.0",
+  "scientific_result": false,
+  "success": false
+}

@@ -449,3 +449,294 @@
 1. 先登记一个分层小样本 EXP，在匹配的 Schrödinger 环境中导出 native score-in-place、相互作用事件和显式零接触记录，验证映射覆盖率、失败率与局部 attribution 的真实可得性。
 2. 试点通过后，再决定先训练 PDBbind 基线还是 XP/SEA 增强版；不建议在验证契约覆盖率前对全库运行昂贵 XP/轨迹流程。
 3. 若要训练“加碎片后新建/保留/丢失哪些作用”，需后续建立真实父子 pose 对与 `fragment_actions` 监督；当前已完成协议和后端接线，但没有把预期效果冒充成已校准结果。
+
+---
+
+## 2026-08-15
+
+### Today's Goal
+
+在现有 MoLego 源码和同一个 `molego` conda 环境中实现首版
+MoLego-AllAI：AI 单路负责提出与选择设计，MoLego 负责确定性重建、硬门槛、
+固定姿态评分、药化报告与证据留存；不启动真实靶点或供应商 API 设计。
+
+### Facts（实现）
+
+- 开工前将包含研究者既有改动的完整工作树保存为 Git 基线
+  `4a426547385337dd3b247da6543939a52b38dbee` 并推送到远端 `main`；未纳入
+  未跟踪的 `data/contact/HSD17B13_interaction_residue_atom_dataset_20260811.xlsx`。
+  后续功能开发位于 `feature/molego-allai`，尚未 commit/push。
+- 在现有 `design` 入口增加 `--design-mode allai`，未建立独立项目或环境。
+  协议升级到向后兼容的 1.3：响应有固定首尾码，proposal 恰好五个单步图动作，
+  每个动作携带目标残基、目标坐标、方向和可选二面角；路径不安全 ID、未知残基、
+  不完整字段和精确 reference 复制会被拒绝。
+- 提示词输出完整 reference 结构、最多 15 个参考残基作用、独立 seed/current
+  structure、文本碎片指导及口袋内完整残基的全部重原子坐标；发送给 AI 的空间数字
+  统一保留两位小数。每轮一次 propose 和一次 decide，完成第四轮后可终止，最多
+  八轮；五个候选全拒绝时可以保留当前分子继续。
+- RDKit 动作执行器对带 1.3 placement hint 的路径保留父原子坐标，只放置和定向
+  新原子；旧 learned planner 未带 hint 时保持既有构象行为。Stage 4 默认请求
+  TargetDiff base-refine，但只有调用方注入带独立 SHA-256 验证的 backend 时才使用；
+  否则记录 `backend_unavailable` 并回退受约束 MMFF94s/UFF。
+- 新增 `PoseScoringBackend`：`vina_fixed` 只调用 `Vina.score()`，reference 与候选
+  使用同一 receptor 和冻结 box；`glide_sp` 当前只返回
+  `BACKEND_UNAVAILABLE`，不会静默回退。Meeko 负责配体 PDBQT，并提供裁剪蛋白
+  receptor 准备接口；调用者也可提供同坐标框架 PDBQT。
+- 候选报告包含 QED、官方 RDKit Contrib SA、同箱 fixed-pose Vina 与 reference
+  delta、最多 10 个残基几何作用、力场能/有限参考应变、RDKit PAINS、Lipinski、
+  Morgan radius-2/2048 Tanimoto 和 Lilly `iwdemerit` 组件原始证据。当前 conda 包
+  不含完整多阶段 Lilly driver/query 资产，因此报告明确标记组件覆盖范围，不冒充
+  完整 Lilly pipeline pass。
+- transcript 保存 JSON/JSONL、每轮 prompt/response、候选 result/SDF/PDBQT/
+  metrics、工具版本、耗时与 SHA-256；API key 只从环境变量读取且不写入请求日志。
+- 最终 `python -m compileall -q molego scripts tests` 退出码 0；全量
+  `pytest -q tests` 为 `388 passed in 5.84s`。此前一次全量回归出现 learned
+  design Stage 4 兼容失败，原因是无 placement hint 的旧动作也保留了父坐标；修复
+  为只对 AllAI placement contract 启用后，原测试和新增回归均通过。
+
+### Facts（环境与 EXP）
+
+- 依赖解析 dry-run 后，在原 `/opt/miniconda3/envs/molego` 中安装 Vina 1.2.7、
+  Meeko 0.7.1、其运行时 Gemmi 0.7.5 与 conda-forge Lilly Medchem Rules 1.0.1；
+  未创建新环境，torch 仍为 `2.11.0+cu128`、CUDA build `12.8`，RDKit 仍为
+  `2026.03.4`。
+- EXP-016 失败并保留：Meeko、Vina fixed `score()` 和 `iwdemerit` 单项均成功，
+  但脚本误用 Python distribution metadata 查询 conda-only Lilly 包，导致聚合版本
+  检查为 false。未覆盖其任何结果。
+- 修正为读取 `conda-meta` 后，以新编号运行 EXP-017，退出码 0；
+  `results/EXP-017/smoke_allai_toolchain.json` 的七项工程检查全部为 true，环境在
+  smoke 前后不变。合成 fixture 的 Vina 值 `0.536` 仅证明固定姿态调用可执行，
+  不是 docking accuracy、亲和力、活性或分子质量证据。
+
+### Interpretation
+
+- AllAI 首版已经覆盖“文本化口袋上下文 → 五个单步动作 → 确定性重建/硬拒绝 →
+  固定姿态与药化证据 → AI 单路选择”的工程闭环，但没有验证任何真实 provider 的
+  输出稳定性、真实口袋上的设计有效性或评分与实验亲和力的一致性。
+- reference 的作用是定义几何与同箱比较基线，不是 seed。禁止精确复制与报告
+  Tanimoto 可以降低直接复写风险，但不能证明 scaffold novelty、专利自由实施或
+  选择性；这些仍需独立评价。
+- Vina fixed score 避免把 redocking 采样差异混入逐轮比较，但它仍是经验评分函数。
+  后续 Glide SP 接线、完整 Lilly pipeline、真实 TargetDiff checkpoint 和真实 AI
+  provider 都应分别保留来源、版本和失败证据。
+
+### Next Actions（需研究者决策）
+
+1. 若要开始真实 AllAI 设计，先指定靶点、reference/seed 角色、目标文本、允许片段、
+   receptor 准备策略和验收口径，再登记新的 EXP；不要复用 EXP-016/017。
+2. 决定是否提供并验证真实 TargetDiff base checkpoint/model 与独立 SHA-256；在此
+   之前保留当前明确的 RDKit fallback。
+3. 若要求“完整 Lilly Rules pass”或 Glide SP 排名，分别配置官方多阶段 Lilly
+   query 资产与授权的 Schrödinger backend，并用新 EXP 验证，不能把当前组件 smoke
+   或 Vina 结果替代它们。
+
+---
+
+## 2026-08-21
+
+### Today's Goal
+
+补齐 MoLego-AllAI 从 AI 碎片动作到新分子构建之间的 Stage 3 协作：新结构必须先通过
+现有确定性硬约束，才允许进入 Stage 4、PDBQT 准备和固定姿态评分。
+
+### Facts
+
+- 核对发现此前 AllAI 在 `MolecularActionExecutor` 完成 RDKit 构建后直接调用
+  `Stage4StructureRefiner`。构建器本身会 sanitize 和检查图操作，Stage 4 也有自身几何
+  门槛，但 AllAI 没有显式调用 learned design 已使用的 Stage 3
+  `EvaluationScheduler` / `GeometryConstraintTool`，因此原描述只实现了一半。
+- 先增加失败回归：一个键长为 5 Å 的已构建候选会触发 Stage 4，且 Stage 3 工具结果
+  不包含具体违规。修复前两个测试均失败，分别表现为 Stage 4 禁止调用断言触发和
+  `ToolResult.details` 为空。
+- AllAI 现在在 build 成功后强制运行 required `RDKitStructureTool` 与
+  `GeometryConstraintTool`。Stage 3 拒绝统一标记
+  `STAGE3_HARD_CONSTRAINT_REJECTED`，并在候选报告中保留工具版本、测量、通过/总检查数
+  与违规明细；拒绝候选不会调用 Stage 4、Meeko、Vina 或药化评价。Stage 3 通过证据
+  会保留在后续所有候选报告中。
+- CLI 使用现有 Hydra `constraint` 配置构建 `GeometryEnergyConstraintEngine`；未新建
+  第二套阈值。实测读取的关键默认值为键长 0.8–2.0 Å、非键碰撞阈值 1.5 Å。
+- 接入时发现协议用 `4` 表示芳香键，而旧价态检查将其当作四键累加，导致合理芳香环
+  被误拒绝。新增失败回归后将芳香键价态贡献修正为 1.5；其他 Stage 3 门槛未改变。
+- proposal 提示词新增 Stage 3 约束说明，明确 `target_xyz` 必须与 `parent_atom` 形成
+  合理新键并避免分子内碰撞，同时继续保证输出契约是提示词最后一行。
+- `python -m compileall -q molego scripts tests` 与 `python scripts/main.py design --help`
+  均退出码 0；全量 `pytest -q tests` 为 `399 passed in 5.78s`。本次只运行普通测试和
+  只读配置检查，没有正式推理、环境 smoke、训练或新 EXP。
+
+### Interpretation
+
+- 当前真实顺序是“AI 动作 → RDKit build/sanitize → Stage 3 required gate → Stage 4
+  TargetDiff/RDKit 精修 → Meeko → fixed-pose Vina/药化报告”。Stage 4 不再承担本应由
+  Stage 3 完成的第一道结构合理性筛选。
+- Stage 3 仍是确定性工程门槛，不证明候选可合成、稳定结合或具有实验活性；固定姿态
+  Vina 和药化指标的科学边界保持不变。
+
+### Next Actions（需研究者决策）
+
+1. 首个真实 AllAI 靶点 EXP 前，研究者仍需指定 receptor 准备、reference/seed、目标、
+   允许碎片和验收口径。
+2. 若未来希望 Stage 3 不只拒绝、还主动给 AI 提供可行键长/可用空间建议，应单独设计
+   版本化 action-feasibility contract；本次没有把确定性门槛扩展成新的生成策略。
+
+### Facts（MoLego provider 对话 smoke 接线）
+
+- 研究者明确该第三方 API 只用于 MoLego 测试，不用于改变当前 Codex/Agent provider。
+  API key 未写入仓库、命令、实验配置或日志；本次实现只从
+  `MOLEGO_ALLAI_API_KEY` 进程环境读取。聊天中曾暴露的 key 应在测试后轮换。
+- 现有 AllAI episode 仍由调用方在每次 prompt 中携带完整 branch-local history，保持
+  单活动分支与 `store=false`；没有把首版运行时静默改成依赖供应商状态。
+- 新增 opt-in Responses lineage 元数据、HTTP `previous_response_id` 能力、Responses
+  WebSocket 多 lane transport 和合成 conformance runner。测试拓扑为 root 与
+  independent 两个对话、root 同时分叉 A/B、A/B 各继续一轮；硬检查 root 继承、自己
+  branch token 继承以及兄弟 token 不可见。
+- provider smoke 固定请求 `gpt-5.6-luna`、`reasoning.effort=max`、strict JSON schema、
+  `store=false` 和 `max_output_tokens=2048`；证据只保留 token/response ID 的 SHA-256、
+  provider 回显模型与 effective effort、usage 和净化请求元数据，不保存原始 prompt、
+  token、response ID 或 provider 错误消息。
+- 新增离线回归先失败后修复；当前相关集合为 `19 passed in 0.57s`。在原
+  `/opt/miniconda3/envs/molego` 中以 `pip --no-deps` 安装 `websockets 17.0.1`，未创建
+  新环境，也未触发依赖解析替换 torch。
+- 完成代码后全量 `pytest -q tests` 为 `407 passed in 5.66s`，`compileall`、provider
+  runner `--help`、`git diff --check` 均退出码 0；仓库文本密钥模式扫描命中 0。
+- EXP-018 已以 planned 登记且编号无冲突；由于本机 MoLego 进程和指定凭据文件均尚无
+  可读取的 `MOLEGO_ALLAI_API_KEY`/`OPENAI_API_KEY` 字段，尚未创建 `results/EXP-018/`、
+  尚未发出真实 provider 请求，也没有 HTTP/WebSocket 兼容性结论。
+
+### Interpretation（Provider smoke 边界）
+
+- provider conformance 与 AllAI 多分支产品语义是两层问题：前者验证 wire、状态继承与
+  lane 隔离；后者仍需后续把分支生命周期、预算、Stage 3/4 结果和 transcript 恢复
+  语义接入 episode，不能因 smoke 通过就声称多分支药物设计已完成。
+- `reasoning.effort=max` 是研究者指定的测试设置，不自动证明更高设计质量；真实设计前
+  仍需对质量、延迟、token 成本和结构化输出稳定性做目标相关评估。
+
+### Next Actions（Provider smoke）
+
+1. 研究者在本机安全设置凭据字段或进程环境后，运行已登记 EXP-018；无需也不应再次在
+   对话中发送 key。
+2. 若 EXP-018 任一握手、模型、reasoning、上下文或隔离检查失败，保留失败结果并申请
+   新 EXP 重试，不覆盖本次 evidence。
+3. 只有 provider conformance 通过且研究者决定启用多活动分支后，才另做 episode 层的
+   分支预算、恢复和 Stage 3/4 端到端实现；EXP-018 不承担该科学/产品结论。
+
+### Facts（EXP-018 Provider smoke 失败对账）
+
+- `EXP-018` 于 2026-08-21 18:10 CST 在现有 `molego` 环境正式运行。凭据由仓库外
+  auth JSON 注入，结果只记录 `credential_source=local_auth_json`，未保存凭据值或本地路径。
+- 首个 HTTP Responses POST 返回 403，runner 真实退出码为 1；8 项确定性检查均未开始，
+  WebSocket、父响应分叉和支路延续未执行。`results/EXP-018/` 已作为失败证据保留，未生成
+  或对接任何分子。
+- 失败前后环境一致：Python 3.12.13、torch 2.11.0+cu128、CUDA 12.8 可用、
+  websockets 17.0.1。另行只读诊断显示同一凭据可读取模型目录且存在精确的
+  `gpt-5.6-luna`；该事实只缩小了故障范围，不证明 Responses POST 或 WebSocket 兼容。
+
+### Interpretation（EXP-018）
+
+- 当前最小可验证假设是请求过滤层拒绝 Python 默认 User-Agent；transport 尚未显式设置
+  User-Agent。必须先用离线回归固定 HTTP/WebSocket 请求头，再以新 EXP 重试，不能覆盖
+  EXP-018 或把模型目录可读解释为完整 API 可用。
+
+### Next Actions（EXP-018）
+
+1. 为 HTTP 与 WebSocket transport 增加校验过的显式 User-Agent，并运行定向及全量回归。
+2. 申请新 EXP 进行 provider conformance 重试；成功前不启动真实口袋生成。
+
+### Facts（EXP-019 Provider smoke 重试失败）
+
+- `EXP-019` 于 2026-08-21 18:24:41–18:24:49 CST 在同一 `molego` 环境运行。
+  显式 `MoLego/0.1` User-Agent 后，HTTP Responses strict-schema 调用已完成；随后
+  WebSocket 收包抛出 `ConnectionClosedError(code=1011)`，真实退出码为 1。
+- 聚合的 8 项 conformance 检查只在全部七个 response 返回后计算，因此结果中的空
+  `checks` 不能解释为 8 项具体检查均执行失败。WebSocket 分叉/延续尚未得到结果。
+- 运行前后环境快照一致，凭据未写入证据；没有发送蛋白、配体或口袋，没有生成、重建、
+  评分或对接分子。`results/EXP-019/` 保留为失败证据。
+
+### Interpretation（EXP-019）
+
+- HTTP 从 403 变为完成，支持“显式 User-Agent 修复了 HTTP 请求过滤兼容性”。
+- 当前 Responses WebSocket 实现在 `response.create` 顶层加入了本地 `stream_id` 并允许
+  多路同时 in-flight；官方 Responses WebSocket 说明使用与 HTTP 同形的请求 body 和
+  `previous_response_id`，client-event schema 未列出该 `stream_id`。结合 1011 时点，
+  非标准 wire multiplex 是当前最可信、但尚未被 provider 重试验证的根因假设。
+
+### Next Actions（EXP-019）
+
+1. 以离线回归固定标准 wire：不发送 `stream_id`，同一 socket 一次只允许一个 response；
+   lane ID 仅在本地审计使用。
+2. 在同一连接内顺序运行 root、independent、branch A/B 与各自 follow-up，仍用
+   `previous_response_id` 验证真正的上下文分叉；另开 EXP 重试。
+
+### Facts（EXP-020 标准顺序 lineage 重试失败）
+
+- `EXP-020` 于 2026-08-21 18:33:08–18:33:16 CST 运行。请求已去除 wire
+  `stream_id`，且单 socket 只允许一个 in-flight response；HTTP structured response
+  完成后，首个 WebSocket response 收包仍抛出 `ConnectionClosedError(code=1011)`，
+  runner 退出码 1。
+- 环境前后快照一致，凭据未落盘；未发送蛋白、配体或口袋，未进行生成、重建或 docking。
+- 只读检查本机 `D:\CodexCLI\codex.exe`（`codex-cli 0.145.0`）的实现字符串，发现
+  Responses WebSocket 明确使用 `OpenAI-Beta` header，值为
+  `responses_websockets=2026-02-06`。MoLego 当前握手只发送 Authorization 与 User-Agent。
+
+### Interpretation（EXP-020）
+
+- “非标准 wire `stream_id` 是 1011 的充分根因”已被本次结果否定；标准顺序 lineage
+  仍应保留，因为它匹配 Responses client-event 契约并避免无法关联的并发 event。
+- 缺失的版本化 beta 握手 header 是目前唯一从实际可工作的本机客户端识别出的具体差异；
+  它仍需新 EXP 验证，不能在运行前宣称已解决 provider WebSocket。
+
+### Next Actions（EXP-020）
+
+1. 先用离线测试固定 `OpenAI-Beta: responses_websockets=2026-02-06`，并校验配置值不能
+   包含控制字符或 header injection。
+2. 另开 EXP 重试完整 1 HTTP + 6 WebSocket lineage conformance；成功前不运行真实口袋。
+
+### Facts（AllAI Stage4-off 与批次运行时）
+
+- 在 `feature/molego-allai` 上建立五个增量保存点：`3ed11d0` 为单路 AllAI 基线，
+  `664895a` 为 DiffDynamic 安全选择器，`c00e206` 为 Stage 4 跳过与终态门槛，
+  `07a1225` 为有界唯一批次，`b45c880` 为本地 auth JSON 安全注入。`data/contact/`
+  始终未跟踪、未提交。多次推送均因本机到 `github.com:443` 连接重置失败，本地提交完整保留。
+- 继续使用原 `/opt/miniconda3/envs/molego`；仅以 `pip --no-deps` 增加 `lmdb 2.3.0`，
+  并同步 `environment.yml`、`requirements.txt` 与 `pyproject.toml`。没有创建新环境，
+  没有替换 torch/CUDA/RDKit。
+- DiffDynamic selector 用 `weights_only=True` 读取 split，只读 LMDB 键序列，不反序列化
+  LMDB 值；`index.pkl` 使用禁止任何 global/class 的受限 unpickler；最终 PDB/SDF 必须位于
+  raw root 内。映射 provenance 哈希 split/index/LMDB 键序列和选中文件，不扫描 4.06 GB
+  LMDB 值区。真实 `E:\DiffDynamic\data` 尚未按 EXP 运行。
+- AllAI 默认 `stage4_enabled=false`。Stage 3 的 RDKit/几何/能量检查与重建通过后，坐标直接
+  进入 Meeko 和 fixed-pose Vina；报告明确记录 Stage 4 `SKIPPED`、
+  `disabled_by_run_policy`、`called=false`。历史显式 Stage 4 分支保留并有回归测试。
+- 中间候选只要结构、Meeko 和评分成功就可继续生长；最终接纳同时要求非空、非 reference
+  精确复制、Vina 严格优于 reference、QED > 0.2、normalized SA > 0.2、PAINS=0、
+  Lipinski violations < 1、Lilly 成功且 `iwdemerit <= 100`。每项保存
+  `actual/operator/threshold/pass` 和稳定失败码。未达标终止会被覆盖为继续；第 8 轮仍
+  未达标则 episode 失败，不能把半成品计入批次。
+- 新批次层顺序运行独立单路 episode，将已接纳 canonical isomeric SMILES 注入下一次禁用表，
+  同时由代码做批内精确去重。manifest 原子写入、输入/配置指纹不可变、episode 目录不可覆盖；
+  默认上限 20 episodes、240 次含重试的 provider wire attempts 和 8 小时。seed 42/43
+  进入提示词与 provenance，但不宣称第三方 provider 完全可复现。
+- 相关测试按 TDD 先失败后修复；实现批次与 CLI 后全量回归为 `432 passed in 5.68s`。
+  随后新增 auth runner 测试，最终全量回归为 `434 passed in 6.04s`；`compileall`、
+  `design --help` 和 provider runner `--help` 同次命令均退出码 0。
+- `%USERPROFILE%/.codex/auth.json` 的 `OPENAI_API_KEY` 只做非空布尔前置检查，结果为空。
+  没有读取/回显值、没有从聊天复制凭据、没有创建 `results/EXP-018/`，也没有发送真实
+  provider 请求。EXP-018 保持 Planned。
+
+### Interpretation（当前证据边界）
+
+- 代码已经覆盖“AI 选片段 → Stage 3 合理重建 → fixed-pose/药化反馈 → AI 继续或终止 →
+  唯一分子批次恢复”的工程闭环，但尚未证明第三方模型能稳定给出可执行动作，也没有任何
+  真实 `test[0]` 分子、亲和力、活性、选择性或可合成性结论。
+- Stage 4 关闭把责任边界收敛到当前已测试的 Stage 3 重建；这避免未验证 TargetDiff/RDKit
+  Stage 4 改写 AI 新增结构，但不等于 Stage 3 坐标具有实验准确性。fixed-pose Vina 的
+  “优于 reference”只是同一冻结盒中的评分函数门槛。
+- 批内唯一只排除 canonical isomeric SMILES 精确重复；它不证明 scaffold novelty、专利自由、
+  化学空间多样性或跨批稳定性。两个 10 分子批次完成后仍需单独报告跨批重叠。
+
+### Next Actions（已授权但被凭据前置阻塞）
+
+1. 研究者只在本机 `%USERPROFILE%/.codex/auth.json` 中设置非空 `OPENAI_API_KEY`，不要把
+   key 再发到聊天；旧聊天中暴露的 key 应在测试后轮换。
+2. 运行 EXP-018 合成文本 HTTP/WebSocket conformance；任何失败保留证据并使用新 EXP 重试。
+3. EXP-018 通过后，依次为 DiffDynamic `test[0]` 映射、第一个达标分子、seed 42 的 10 个
+   唯一分子和 seed 43 的 10 个唯一分子登记独立 EXP；不得预占编号或覆盖失败结果。

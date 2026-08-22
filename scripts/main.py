@@ -4,7 +4,9 @@
 import argparse
 from collections.abc import Mapping
 from datetime import datetime
+import hashlib
 import json
+import os
 import sys
 import logging
 import time
@@ -30,6 +32,7 @@ from molego import (
 from molego.utils.logging_utils import get_logger, log_model_summary
 from molego.utils.paths import (
     default_data_dir,
+    require_registered_experiment,
     resolve_checkpoint_dir,
     resolve_run_dir,
 )
@@ -872,8 +875,10 @@ def infer(args):
 
 def design(args):
     """Run the model-independent autoregressive design episode."""
-    logger.info("=== MoLego Autoregressive Design ===")
+    logger.info("=== MoLego Design ===")
     config = load_config(args.config)
+    if args.design_mode == "allai":
+        return _design_allai(args, config)
     backend_config = config.get("planner_backend", {})
     if backend_config.get("name", "local_ar") != "local_ar":
         raise ValueError(
@@ -1051,6 +1056,505 @@ def design(args):
         )
 
 
+def _resolve_allai_batch_dir(exp_id: str | None, episode_id: str) -> Path:
+    """Return a registered EXP directory or the explicit local-dev fallback."""
+
+    if exp_id:
+        require_registered_experiment(exp_id)
+        run_root = resolve_run_dir(exp_id, create=True)
+    else:
+        run_root = Path("results/local_dev/allai")
+    return run_root / "batches" / episode_id
+
+
+def _load_allai_resume_payload(episode_dir: str | Path) -> dict[str, object]:
+    """Load the last selected AllAI state for an interrupted episode.
+
+    The persisted trace intentionally stores a molecule snapshot rather than a
+    full ``DesignState``.  The pipeline recreates the immutable pocket context
+    from the original inputs and replaces only the selected molecule here.
+    """
+
+    from molego.design.protocol import MoleculeSnapshot
+
+    root = Path(episode_dir).expanduser().resolve(strict=True)
+    trace_path = root / "generation_trace.jsonl"
+    if not trace_path.is_file():
+        raise FileNotFoundError(f"resume trace does not exist: {trace_path}")
+    records: list[dict[str, object]] = []
+    for line in trace_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        payload = json.loads(line)
+        if isinstance(payload, dict):
+            records.append(payload)
+    if not records:
+        raise ValueError("resume trace contains no completed AllAI round")
+    record = records[-1]
+    round_index = record.get("round_index")
+    if not isinstance(round_index, int) or round_index < 1:
+        raise ValueError("resume trace has no valid round index")
+    selected_id = record.get("selected_proposal_id")
+    if not isinstance(selected_id, str) or not selected_id:
+        raise ValueError("resume trace has no selected proposal")
+    candidates = record.get("candidates")
+    if not isinstance(candidates, list):
+        raise ValueError("resume trace has no candidate list")
+    selected = next(
+        item for item in candidates
+        if isinstance(item, dict) and item.get("proposal_id") == selected_id
+    )
+    snapshot_data = selected.get("reconstructed_structure")
+    if not isinstance(snapshot_data, dict):
+        raise ValueError("selected resume candidate has no structure snapshot")
+    snapshot = MoleculeSnapshot.from_dict(snapshot_data)
+    proposal = record.get("proposal")
+    if not isinstance(proposal, dict) or not isinstance(proposal.get("actions"), list):
+        raise ValueError("resume trace has no proposal actions")
+    action = next(
+        item for item in proposal["actions"]
+        if isinstance(item, dict) and item.get("proposal_id") == selected_id
+    )
+    placement = action.get("placement_hint")
+    if not isinstance(placement, dict):
+        raise ValueError("selected resume action has no placement hint")
+    origin = placement.get("target_xyz", [])
+    direction = placement.get("direction", [])
+    if (
+        not isinstance(origin, list) or len(origin) != 3
+        or not isinstance(direction, list) or len(direction) != 3
+    ):
+        raise ValueError("selected resume action has invalid growth geometry")
+    report = selected.get("report", {})
+    if not isinstance(report, dict):
+        report = {}
+    last_action = json.dumps({
+        "proposal_id": selected_id,
+        "operation": action.get("operation"),
+        "fragment_smiles": action.get("fragment_smiles"),
+        "parent_atom": action.get("parent_atom"),
+        "target_residue_ids": placement.get("target_residue_ids", []),
+        "phase": action.get("metadata", {}).get("phase", "MAIN_CHAIN")
+        if isinstance(action.get("metadata"), dict) else "MAIN_CHAIN",
+    }, ensure_ascii=False, separators=(",", ":"))
+    return {
+        "episode_dir": root,
+        "round_index": round_index,
+        "molecule": snapshot,
+        "report": report,
+        "growth_origin": tuple(float(value) for value in origin),
+        "growth_direction": tuple(float(value) for value in direction),
+        "last_selected_action": last_action,
+    }
+
+
+def _design_allai(args, config):
+    """Run the AI-owned branch without constructing learned Stage 1/2/3 models."""
+
+    batch_dir = _resolve_allai_batch_dir(args.exp_id, args.episode_id)
+    protein_pdb, reference_ligand, input_provenance = _resolve_allai_inputs(args)
+    if args.initial_smiles:
+        raise ValueError(
+            "AllAI requires positioned --seed-ligand instead of --initial-smiles"
+        )
+    if args.objective_mode == "custom" and not args.custom_objective:
+        raise ValueError("custom objective mode requires --custom-objective")
+    if sum(bool(value) for value in (
+        args.ai_codex_cli,
+        args.ai_responses_websocket,
+        args.ai_background,
+        args.ai_stream,
+    )) > 1:
+        raise ValueError(
+            "--ai-codex-cli, --ai-responses-websocket, --ai-background and "
+            "--ai-stream are mutually exclusive"
+        )
+
+    from molego.inference.allai_pipeline import (
+        AllAIDesignConfig,
+        AllAIDesignPipeline,
+        DeterministicAllAIMockTransport,
+    )
+    from molego.design.allai_metrics import AllAITerminalGateConfig
+    from molego.inference.allai_batch import (
+        AllAIBatchConfig,
+        AllAIBatchRunner,
+        episode_outcome_from_result,
+    )
+    from molego.constructor.structure_refiner import Stage4RefinementConfig
+    from molego.constructor.constraint_engine import (
+        ConstraintConfig,
+        GeometryEnergyConstraintEngine,
+    )
+    from molego.planner.openai_transport import OpenAICompatibleTransport
+    from molego.planner.codex_cli_transport import CodexCLITransport
+    from molego.planner.responses_websocket import ResponsesWebSocketTransport
+
+    allai_config = config.get("design", {}).get("allai", {})
+    terminal_gate_mapping = allai_config.get("terminal_gate", {})
+    if not isinstance(terminal_gate_mapping, dict):
+        terminal_gate_mapping = {}
+    terminal_gate_config = AllAITerminalGateConfig(
+        vina_max_worsening=float(
+            terminal_gate_mapping.get("vina_max_worsening", 1.0)
+        ),
+        composite_min_inclusive=float(
+            terminal_gate_mapping.get("composite_min_inclusive", 0.55)
+        ),
+    )
+    runtime_config = AllAIDesignConfig(
+        min_rounds=int(allai_config.get("min_rounds", 4)),
+        max_rounds=int(allai_config.get("max_rounds", 8)),
+        pocket_cutoff_A=float(allai_config.get("pocket_cutoff_A", 10.0)),
+        scoring_backend=args.pose_scoring_backend
+        or str(allai_config.get("scoring_backend", "vina_fixed")),
+        stage3_growth_repair_enabled=bool(
+            allai_config.get("stage3_growth_repair_enabled", True)
+        ),
+        stage4_enabled=(
+            bool(allai_config.get("stage4_enabled", False))
+            and not args.disable_stage4
+        ),
+        targetdiff_enabled=bool(allai_config.get("targetdiff_enabled", False)),
+        reference_conformers=int(allai_config.get("reference_conformers", 20)),
+        vina_box_padding_A=float(allai_config.get("vina_box_padding_A", 12.0)),
+        vina_box_minimum_size_A=float(
+            allai_config.get("vina_box_minimum_size_A", 20.0)
+        ),
+        response_retries=int(allai_config.get("response_retries", 1)),
+        sidechain_enabled=bool(allai_config.get("sidechain_enabled", True)),
+        sidechain_max_additions=int(allai_config.get("sidechain_max_additions", 8)),
+        sidechain_ingress_enabled=bool(
+            allai_config.get("sidechain_ingress_enabled", True)
+        ),
+        sidechain_ingress_step_A=float(
+            allai_config.get("sidechain_ingress_step_A", 0.50)
+        ),
+        sidechain_ingress_max_distance_A=float(
+            allai_config.get("sidechain_ingress_max_distance_A", 6.00)
+        ),
+        sidechain_ingress_clearance_A=float(
+            allai_config.get("sidechain_ingress_clearance_A", 0.30)
+        ),
+        terminal_gate=terminal_gate_config,
+    )
+    if args.allai_mock:
+        logger.warning(
+            "Using deterministic AllAI mock transport; outputs are engineering "
+            "fixtures and not scientific designs"
+        )
+        transport = DeterministicAllAIMockTransport()
+        provider_attempts = lambda: 0
+    else:
+        if not args.ai_model:
+            raise ValueError("AllAI provider mode requires --ai-model")
+        _configure_api_key(args.ai_api_key_env, args.ai_auth_json)
+        persisted_attempts = _persisted_provider_attempts(batch_dir)
+        if args.ai_codex_cli:
+            if args.ai_codex_home is None:
+                raise ValueError("--ai-codex-cli requires --ai-codex-home")
+            codex_home = Path(args.ai_codex_home).expanduser().resolve(strict=True)
+            codex_workdir = codex_home / "workspace"
+            codex_workdir.mkdir(parents=True, exist_ok=True)
+            transport = CodexCLITransport(
+                codex_executable=args.ai_codex_executable,
+                codex_home=codex_home,
+                workdir=codex_workdir,
+                expected_base_url=args.ai_base_url,
+                expected_model=args.ai_model,
+                timeout_seconds=float(args.ai_codex_timeout_seconds),
+                max_wire_attempts=int(args.max_provider_calls),
+                initial_wire_attempts=persisted_attempts,
+                resume_thread_id=args.ai_codex_resume_thread,
+            )
+        else:
+            transport_type = (
+                ResponsesWebSocketTransport
+                if args.ai_responses_websocket
+                else OpenAICompatibleTransport
+            )
+            transport_kwargs = {
+                "base_url": args.ai_base_url,
+                "model": args.ai_model,
+                "api_key_env": args.ai_api_key_env,
+                "timeout_seconds": float(args.ai_timeout_seconds),
+                "max_retries": 1,
+                "allow_insecure_http": args.ai_allow_insecure_http,
+                "reasoning_effort": args.ai_reasoning_effort,
+                "max_output_tokens": args.ai_max_output_tokens,
+                "max_wire_attempts": int(args.max_provider_calls),
+                "initial_wire_attempts": persisted_attempts,
+            }
+            if not args.ai_responses_websocket:
+                transport_kwargs.update({
+                    "allow_chat_fallback": (
+                        not args.no_chat_fallback
+                        and not args.ai_background
+                        and not args.ai_stream
+                    ),
+                    "background": args.ai_background,
+                    "stream": args.ai_stream,
+                    "background_max_wait_seconds": float(
+                        args.ai_background_max_wait_seconds
+                    ),
+                })
+            transport = transport_type(**transport_kwargs)
+        provider_attempts = lambda: transport.wire_attempt_count
+
+    objective_descriptions = {
+        "reference_druglike": (
+            "Design a drug-like molecule expected to outperform the learn-only "
+            "reference under the same fixed-pose evidence, without copying it."
+        ),
+        "high_affinity": (
+            "Prioritize high-affinity fixed-pose interaction evidence while "
+            "retaining deterministic chemistry and geometry validity."
+        ),
+        "custom": args.custom_objective or "",
+    }
+    objective = {
+        "mode": args.objective_mode,
+        "description": objective_descriptions[args.objective_mode],
+        "custom_requirements": args.custom_objective or "",
+        "decision_owner": "AI",
+        "scientific_claim_policy": "scores_are_evidence_not_measured_affinity",
+    }
+    stage4_mapping = dict(config.get("design", {}).get("stage4", {}))
+    stage4_mapping.update({
+        "targetdiff_enabled": runtime_config.targetdiff_enabled,
+        "reference_conformers": runtime_config.reference_conformers,
+    })
+    pipeline = AllAIDesignPipeline(
+        transport=transport,
+        config=runtime_config,
+        stage4_config=Stage4RefinementConfig.from_mapping(stage4_mapping),
+        stage3_constraint_engine=GeometryEnergyConstraintEngine(
+            ConstraintConfig(**config.get("constraint", {}))
+        ),
+    )
+    if args.resume_episode_dir:
+        resume = _load_allai_resume_payload(args.resume_episode_dir)
+        resumed_result = pipeline.run(
+            protein_pdb=protein_pdb,
+            reference_ligand=reference_ligand,
+            seed_ligand=args.seed_ligand,
+            receptor_pdbqt=args.receptor_pdbqt,
+            episode_id=args.episode_id,
+            output_dir=resume["episode_dir"],
+            objective=objective,
+            fragment_guidance=args.fragment_guidance,
+            avoid_canonical_smiles=(),
+            batch_seed=args.batch_seed,
+            episode_ordinal=1,
+            resume_molecule=resume["molecule"],
+            resume_round_index=int(resume["round_index"]),
+            resume_current_report=resume["report"],
+            resume_growth_origin=resume["growth_origin"],
+            resume_growth_direction=resume["growth_direction"],
+            resume_last_selected_action=str(resume["last_selected_action"]),
+        )
+        logger.info(
+            "Resumed AllAI episode status: %s; rounds=%d; final=%s",
+            resumed_result.status,
+            resumed_result.rounds_completed,
+            resumed_result.final_state.molecule.canonical_smiles,
+        )
+        return resumed_result
+    input_provenance.update({
+        "seed_ligand": _optional_file_provenance(args.seed_ligand),
+        "receptor_pdbqt": _optional_file_provenance(args.receptor_pdbqt),
+        "pose_scoring_backend": runtime_config.scoring_backend,
+        "stage3_growth_repair_enabled": (
+            runtime_config.stage3_growth_repair_enabled
+        ),
+        "stage4_enabled": runtime_config.stage4_enabled,
+        "provider": {
+            "base_url": args.ai_base_url if not args.allai_mock else "mock",
+            "model": args.ai_model if not args.allai_mock else "deterministic-mock",
+            "wire_api": (
+                "codex_cli_http_responses"
+                if args.ai_codex_cli
+                else (
+                    "responses_websocket"
+                    if args.ai_responses_websocket
+                    else (
+                        "responses_background"
+                        if args.ai_background
+                        else (
+                            "responses_stream"
+                            if args.ai_stream
+                            else (
+                                "responses"
+                                if args.no_chat_fallback
+                                else "responses_then_optional_chat"
+                            )
+                        )
+                    )
+                )
+            ),
+            "reasoning_effort": args.ai_reasoning_effort,
+            "max_output_tokens": args.ai_max_output_tokens,
+        },
+    })
+
+    def run_episode(episode_id, episode_dir, avoid_smiles, batch_seed, episode_ordinal):
+        episode_result = pipeline.run(
+            protein_pdb=protein_pdb,
+            reference_ligand=reference_ligand,
+            seed_ligand=args.seed_ligand,
+            receptor_pdbqt=args.receptor_pdbqt,
+            episode_id=episode_id,
+            output_dir=episode_dir,
+            objective=objective,
+            fragment_guidance=args.fragment_guidance,
+            avoid_canonical_smiles=avoid_smiles,
+            batch_seed=batch_seed,
+            episode_ordinal=episode_ordinal,
+        )
+        return episode_outcome_from_result(episode_result, episode_dir)
+
+    batch_result = AllAIBatchRunner(
+        config=AllAIBatchConfig(
+            target_count=int(args.target_count),
+            batch_seed=int(args.batch_seed),
+            max_episodes=int(args.max_episodes),
+            max_provider_calls=int(args.max_provider_calls),
+            max_wall_seconds=float(args.max_wall_hours) * 60.0 * 60.0,
+        ),
+        output_dir=batch_dir,
+        episode_id_prefix=args.episode_id,
+        input_provenance=input_provenance,
+        episode_factory=run_episode,
+        provider_attempts=provider_attempts,
+    ).run()
+    logger.info("AllAI batch status: %s", batch_result.status.value)
+    logger.info(
+        "Accepted unique molecules: %d/%d",
+        len(batch_result.accepted),
+        args.target_count,
+    )
+    logger.info("Provider wire attempts: %d", batch_result.provider_attempts)
+    if not args.allai_mock and getattr(transport, "background_poll_count", 0):
+        logger.info(
+            "Provider background polls: %d", transport.background_poll_count
+        )
+    if not args.allai_mock and transport.request_log:
+        logger.info(
+            "Provider request evidence: %s",
+            json.dumps(transport.request_log[-3:], sort_keys=True),
+        )
+    logger.info("AllAI batch manifest: %s", batch_result.manifest_path)
+    for molecule in batch_result.accepted:
+        logger.info(
+            "Accepted molecule %02d: %s",
+            molecule.ordinal,
+            molecule.canonical_isomeric_smiles,
+        )
+    return batch_result
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _optional_file_provenance(value):
+    if value is None:
+        return None
+    path = Path(value).expanduser().resolve(strict=True)
+    return {"path": str(path), "sha256": _file_sha256(path)}
+
+
+def _resolve_allai_inputs(args):
+    selector_used = args.diffdynamic_data_root is not None
+    explicit_used = args.pocket_pdb is not None or args.reference_ligand is not None
+    if selector_used and explicit_used:
+        raise ValueError(
+            "DiffDynamic selector and explicit --pocket-pdb/--reference-ligand are mutually exclusive"
+        )
+    if selector_used:
+        from molego.data.diffdynamic_selection import resolve_diffdynamic_pocket
+
+        selection = resolve_diffdynamic_pocket(
+            data_root=args.diffdynamic_data_root,
+            split=args.dataset_split,
+            pocket_index=int(args.pocket_index),
+        )
+        provenance = {
+            "source": "diffdynamic_selection",
+            "data_root": str(selection.data_root),
+            "split": selection.split,
+            "pocket_index": selection.pocket_index,
+            "dataset_position": selection.dataset_position,
+            "lmdb_key": selection.lmdb_key,
+            "raw_index_position": selection.raw_index_position,
+            "receptor": {
+                "path": str(selection.receptor_path),
+                "sha256": selection.receptor_sha256,
+            },
+            "ligand": {
+                "path": str(selection.ligand_path),
+                "sha256": selection.ligand_sha256,
+            },
+            "split_sha256": selection.split_sha256,
+            "index_sha256": selection.index_sha256,
+            "lmdb_keys_sha256": selection.lmdb_keys_sha256,
+        }
+        return selection.receptor_path, selection.ligand_path, provenance
+    if args.pocket_pdb is None or args.reference_ligand is None:
+        raise ValueError(
+            "AllAI requires either --diffdynamic-data-root or both "
+            "--pocket-pdb and --reference-ligand"
+        )
+    protein = Path(args.pocket_pdb).expanduser().resolve(strict=True)
+    ligand = Path(args.reference_ligand).expanduser().resolve(strict=True)
+    if protein.suffix.lower() != ".pdb":
+        raise ValueError("AllAI requires a protein .pdb for complete-residue clipping")
+    if ligand.suffix.lower() not in {".sdf", ".mol2"}:
+        raise ValueError("AllAI reference ligand must be SDF or MOL2")
+    return protein, ligand, {
+        "source": "explicit_paths",
+        "receptor": {"path": str(protein), "sha256": _file_sha256(protein)},
+        "ligand": {"path": str(ligand), "sha256": _file_sha256(ligand)},
+    }
+
+
+def _configure_api_key(api_key_env: str, auth_json):
+    if os.environ.get(api_key_env):
+        return "environment"
+    if auth_json is None:
+        raise ValueError(
+            f"{api_key_env} is unset; provide --ai-auth-json without placing a key in the repository"
+        )
+    path = Path(auth_json).expanduser().resolve(strict=True)
+    if path.stat().st_size > 1024 * 1024:
+        raise ValueError("AI auth JSON is unexpectedly large")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, Mapping):
+        raise ValueError("AI auth JSON must contain an object")
+    key = payload.get(api_key_env)
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError(f"AI auth JSON has no non-empty {api_key_env} value")
+    os.environ[api_key_env] = key.strip()
+    return "auth_json"
+
+
+def _persisted_provider_attempts(batch_dir: Path) -> int:
+    manifest = batch_dir / "batch_manifest.json"
+    if not manifest.is_file():
+        return 0
+    if manifest.stat().st_size > 10 * 1024 * 1024:
+        raise ValueError("AllAI batch manifest is unexpectedly large")
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    value = payload.get("provider_attempts", 0) if isinstance(payload, Mapping) else 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("AllAI batch manifest has invalid provider_attempts")
+    return value
+
+
 def _parse_pdb_pocket(pdb_path: str, cutoff: float = 10.0) -> dict:
     """Parse pocket atom coordinates and types from a PDB file.
 
@@ -1218,10 +1722,16 @@ Examples:
         "design", help="Run a bounded planner/build/evaluate/decide episode"
     )
     design_parser.add_argument(
+        "--design-mode",
+        choices=("learned", "allai"),
+        default="learned",
+        help="Use learned Stage1/2 design or the model-free AI-owned branch",
+    )
+    design_parser.add_argument(
         "--checkpoint", type=str, default=None, help="Checkpoint file path"
     )
     design_parser.add_argument(
-        "--pocket-pdb", type=str, required=True, help="Pocket PDB/PDBQT/PT file"
+        "--pocket-pdb", type=str, default=None, help="Pocket PDB/PDBQT/PT file"
     )
     design_parser.add_argument(
         "--reference-ligand",
@@ -1233,13 +1743,151 @@ Examples:
         ),
     )
     design_parser.add_argument(
+        "--diffdynamic-data-root",
+        type=str,
+        default=None,
+        help="Read-only DiffDynamic data root; selects a split-local pocket",
+    )
+    design_parser.add_argument(
+        "--dataset-split", choices=("train", "val", "test"), default="test"
+    )
+    design_parser.add_argument("--pocket-index", type=int, default=0)
+    design_parser.add_argument(
         "--initial-smiles", type=str, default=None, help="Optional starting ligand"
+    )
+    design_parser.add_argument(
+        "--seed-ligand",
+        type=str,
+        default=None,
+        help="Optional positioned SDF/MOL2 seed, separate from the reference ligand",
+    )
+    design_parser.add_argument(
+        "--receptor-pdbqt",
+        type=str,
+        default=None,
+        help="Optional matching-frame receptor PDBQT; otherwise Meeko prepares clipped PDB",
+    )
+    design_parser.add_argument(
+        "--objective-mode",
+        choices=("reference_druglike", "high_affinity", "custom"),
+        default="reference_druglike",
+        help="AllAI design objective",
+    )
+    design_parser.add_argument(
+        "--custom-objective", type=str, default=None,
+        help="Free-text requirements used only with --objective-mode custom",
+    )
+    design_parser.add_argument(
+        "--fragment-guidance",
+        type=str,
+        default="druglike fragments; shared-edge fusion is allowed",
+        help="Text-only fragment types and fusion guidance supplied to AI",
+    )
+    design_parser.add_argument(
+        "--pose-scoring-backend",
+        choices=("vina_fixed", "glide_sp"),
+        default=None,
+        help="AllAI scoring backend; unavailable Glide fails explicitly",
+    )
+    design_parser.add_argument(
+        "--allai-mock",
+        action="store_true",
+        help="Deterministic non-scientific mock AI for engineering runs",
+    )
+    design_parser.add_argument(
+        "--ai-base-url", default="https://api.openai.com/v1",
+        help="OpenAI-compatible API base URL",
+    )
+    design_parser.add_argument("--ai-model", default=None)
+    design_parser.add_argument("--ai-api-key-env", default="OPENAI_API_KEY")
+    design_parser.add_argument(
+        "--ai-auth-json",
+        default=None,
+        help="Local untracked JSON containing the API-key field; never copied to results",
+    )
+    design_parser.add_argument("--ai-timeout-seconds", type=float, default=60.0)
+    design_parser.add_argument(
+        "--ai-reasoning-effort",
+        choices=("none", "low", "medium", "high", "xhigh", "max"),
+        default=None,
+    )
+    design_parser.add_argument("--ai-max-output-tokens", type=int, default=None)
+    design_parser.add_argument(
+        "--ai-codex-cli",
+        action="store_true",
+        help="Use a resumable WSL Codex CLI thread over HTTP Responses",
+    )
+    design_parser.add_argument(
+        "--ai-codex-executable",
+        default="/home/molego/.local/bin/codex",
+        help="WSL Linux Codex CLI executable",
+    )
+    design_parser.add_argument(
+        "--ai-codex-home",
+        default=None,
+        help="Codex home containing the secret-free HTTP provider config",
+    )
+    design_parser.add_argument(
+        "--ai-codex-resume-thread",
+        default=None,
+        help="Persisted Codex thread id for resuming an interrupted AllAI episode",
+    )
+    design_parser.add_argument(
+        "--ai-codex-timeout-seconds",
+        type=float,
+        default=28800.0,
+        help="Maximum wait for one still-running Codex CLI turn",
+    )
+    design_parser.add_argument(
+        "--ai-responses-websocket",
+        action="store_true",
+        help=(
+            "Use the Responses WebSocket transport for long-running structured "
+            "AllAI calls"
+        ),
+    )
+    design_parser.add_argument(
+        "--ai-background",
+        action="store_true",
+        help="Create Responses in background mode and poll until completion",
+    )
+    design_parser.add_argument(
+        "--ai-stream",
+        action="store_true",
+        help="Use Responses server-sent events and extract response.completed",
+    )
+    design_parser.add_argument(
+        "--ai-background-max-wait-seconds",
+        type=float,
+        default=900.0,
+        help="Total bounded wait for one background Responses result",
+    )
+    design_parser.add_argument("--no-chat-fallback", action="store_true")
+    design_parser.add_argument(
+        "--ai-allow-insecure-http",
+        action="store_true",
+        help="Explicitly allow a non-loopback plain-HTTP AI endpoint",
     )
     design_parser.add_argument(
         "--pocket-id", type=str, default=None, help="Stable pocket identifier"
     )
     design_parser.add_argument(
         "--episode-id", type=str, required=True, help="Unique episode identifier"
+    )
+    design_parser.add_argument(
+        "--resume-episode-dir",
+        default=None,
+        help="Existing AllAI episode directory to resume from its last selected round",
+    )
+    design_parser.add_argument("--target-count", type=int, default=1)
+    design_parser.add_argument("--batch-seed", type=int, default=42)
+    design_parser.add_argument("--max-episodes", type=int, default=20)
+    design_parser.add_argument("--max-provider-calls", type=int, default=240)
+    design_parser.add_argument("--max-wall-hours", type=float, default=8.0)
+    design_parser.add_argument(
+        "--disable-stage4",
+        action="store_true",
+        help="Skip Stage 4; score the required Stage 3 reconstruction directly",
     )
 
     args = parser.parse_args()

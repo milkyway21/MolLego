@@ -13,6 +13,8 @@ from molego.constructor.structure_refiner import (
     PocketGeometry,
     Stage4RefinementConfig,
     Stage4StructureRefiner,
+    pocket_clash_metrics,
+    resolve_initial_rigid_pose,
 )
 
 
@@ -57,6 +59,55 @@ def test_mmff94s_refinement_preserves_graph_and_lowers_internal_energy():
     assert result.metrics["reference_conformers_succeeded"] > 0
 
 
+def test_growth_repair_fixes_new_atom_clash_without_moving_parent_scaffold():
+    snapshot = snapshot_from_mol(Chem.MolFromSmiles("CCF"))
+    parent_coordinates = ((0.0, 0.0, 0.0), (1.5, 0.0, 0.0))
+    snapshot = replace(
+        snapshot,
+        coordinates=(*parent_coordinates, (0.2, 0.2, 0.0)),
+    )
+
+    result = Stage4StructureRefiner(_fast_config()).repair_growth(
+        snapshot,
+        fixed_atom_count=2,
+    )
+
+    repaired = np.asarray(result.refined_snapshot.coordinates)
+    assert result.accepted is True
+    assert repaired[:2] == pytest.approx(np.asarray(parent_coordinates), abs=1.0e-8)
+    assert np.linalg.norm(repaired[2] - repaired[0]) >= 1.5
+    assert 0.8 <= np.linalg.norm(repaired[2] - repaired[1]) <= 2.0
+    assert result.metrics["fixed_parent_atoms"] == 2
+
+
+def test_growth_repair_backtracks_before_introducing_a_pocket_clash():
+    snapshot = snapshot_from_mol(Chem.MolFromSmiles("CCF"))
+    parent_coordinates = ((0.0, 0.0, 0.0), (1.5, 0.0, 0.0))
+    snapshot = replace(
+        snapshot,
+        coordinates=(*parent_coordinates, (0.2, 0.2, 0.0)),
+    )
+    pocket = PocketGeometry(
+        atom_numbers=(6,),
+        coordinates=((4.0, 1.0, 1.0),),
+    )
+
+    result = Stage4StructureRefiner(
+        _fast_config(), pocket=pocket
+    ).repair_growth(snapshot, fixed_atom_count=2)
+
+    repaired = np.asarray(result.refined_snapshot.coordinates)
+    clash = pocket_clash_metrics(
+        result.refined_snapshot.atom_numbers,
+        result.refined_snapshot.coordinates,
+        pocket,
+    )
+    assert result.accepted is True
+    assert repaired[:2] == pytest.approx(np.asarray(parent_coordinates), abs=1.0e-8)
+    assert clash["clash_count"] == 0
+    assert 0.0 < result.metrics["optimization_fraction"] < 1.0
+
+
 class _RecordingTargetDiffBackend:
     name = "targetdiff_base"
     validated_checkpoint = True
@@ -94,6 +145,45 @@ def test_validated_targetdiff_is_pos_only_and_followed_by_force_field():
     assert result.diffusion["used"] is True
     assert result.diffusion["backend"] == "targetdiff_base"
     assert result.metrics["force_field"] == "MMFF94s"
+
+
+def test_initial_rigid_pose_uses_reference_axes_to_remove_pocket_clash():
+    snapshot = snapshot_from_mol(Chem.MolFromSmiles("CCC"))
+    candidate_coordinates = (
+        (-1.50, 0.0, 0.0),
+        (0.0, 0.0, 0.0),
+        (1.50, 0.0, 0.0),
+    )
+    snapshot = replace(snapshot, coordinates=candidate_coordinates)
+    pocket = PocketGeometry(
+        atom_numbers=(6,),
+        coordinates=((3.0, 0.0, 0.0),),
+    )
+    reference_coordinates = (
+        (0.0, -1.50, 0.0),
+        (0.0, 0.0, 0.0),
+        (0.0, 1.50, 0.0),
+    )
+
+    before = pocket_clash_metrics(
+        snapshot.atom_numbers, snapshot.coordinates, pocket
+    )
+    resolved, report = resolve_initial_rigid_pose(
+        snapshot, pocket, reference_coordinates
+    )
+    after = pocket_clash_metrics(
+        resolved.atom_numbers, resolved.coordinates, pocket
+    )
+
+    assert before["clash_count"] > 0
+    assert after["clash_count"] == 0
+    assert report["adjusted"] is True
+    assert np.asarray(resolved.coordinates).mean(axis=0) == pytest.approx(
+        np.asarray(candidate_coordinates).mean(axis=0), abs=1.0e-8
+    )
+    assert np.linalg.norm(
+        np.asarray(resolved.coordinates)[0] - np.asarray(resolved.coordinates)[2]
+    ) == pytest.approx(3.0, abs=1.0e-8)
 
 
 def test_unvalidated_targetdiff_checkpoint_is_never_executed():

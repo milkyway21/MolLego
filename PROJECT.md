@@ -1,6 +1,6 @@
 # PROJECT.md — MoLego 动态状态板
 
-> **状态快照：2026-08-11。** 本文件回答“现在做到哪、证据在哪、什么尚未发生”。执行规则见 [`AGENTS.md`](AGENTS.md)，研究解释见 [`RESEARCH_DIARY.md`](RESEARCH_DIARY.md)。
+> **状态快照：2026-08-21。** 本文件回答“现在做到哪、证据在哪、什么尚未发生”。执行规则见 [`AGENTS.md`](AGENTS.md)，研究解释见 [`RESEARCH_DIARY.md`](RESEARCH_DIARY.md)。
 
 > **当前边界：项目主线止步于正式 Stage 1 训练启动前。** Stage 1 全量数据已经完成预处理，真实数据训练耗时已经完成工程估算；尚未登记或运行正式 Stage 1 训练，仓库中没有可作为科学结果的 Stage 1 checkpoint。是否接受当前耗时区间并启动训练，由研究者另行决定。
 
@@ -11,14 +11,15 @@
 | 项目 | 当前事实 |
 |---|---|
 | 项目方向 | Interaction-driven Geometric Molecular World Model（口袋相互作用场、碎片规划、硬约束与几何精修） |
-| 版本基线 | `0.1.0`；Git 基线 commit `84e7277`；当前工作树含大量未提交开发改动 |
+| 版本基线 | `0.1.0`；AllAI 开工前基线 commit `4a42654`；当前位于 `feature/molego-allai`，功能改动尚未提交 |
 | 主线里程碑 | **训练前工程准备完成，正式 Stage 1 训练未开始** |
 | Stage 1 数据 | EXP-010 completed：17,884 valid、5 excluded、140 shards、约 4.33 GB |
 | Stage 1 计时 | EXP-015 completed：50 epochs 中心估算 7.87 h，规划区间 7.16–11.03 h；仅工程估算 |
 | Stage 1 模型 | 随机初始化代码路径可执行；**无正式训练 checkpoint、无性能结论** |
 | Stage 2 | Architect + 冻结 TamGen decoder 的工程 smoke 已完成；使用工程 fixture / 未训练 Stage 1，不是生成质量验证 |
 | Stage 3/4 | 硬门槛、多分支和确定性力场精修已有工程验证；真实模型质量与 TargetDiff 路径未验证 |
-| 最近全量测试记录 | 2026-08-11：`352 passed in 4.48s`（Glide XP/SEA 契约与 Stage1/2 接线后） |
+| MoLego-AllAI | 单分支、每轮五候选/两次 AI 调用、build 后必选 Stage 3、固定姿态 Vina、Meeko、药化报告与严格协议已实现；另有 HTTP/WebSocket provider 分叉 conformance 路径，EXP-018 仅 planned、尚未联网；无真实靶点/API 设计结论 |
+| 最近全量测试记录 | 2026-08-21：`407 passed in 5.66s`（含 AllAI provider HTTP/WebSocket conformance 离线回归） |
 | 科学结论 | 尚无模型性能、活性、亲和力、成药性或论文主结果结论 |
 | 下一决策点 | 研究者选择先运行分层 Glide XP/SEA pilot 以冻结数据口径，还是先按几何弱监督基线另行登记正式 Stage 1 训练 EXP |
 
@@ -39,6 +40,7 @@
 - 没有完成 Stage 2/3 的真实监督训练、校准或泛化评估。
 - 没有安全加载并验证真实 TargetDiff 模型。
 - 没有任何 smoke loss 被认定为科学指标。
+- 没有运行真实供应商 AI、真实靶点 AllAI 设计或完整多阶段 Lilly Rules pipeline。
 
 ---
 
@@ -165,6 +167,11 @@ EXP-015 使用随机初始化模型和短时参数更新，只测工程吞吐。
 | 012 / 014 | completed | 确定性 Stage 4 与指定手性探针工程 smoke |
 | 013 | completed | Architect + 冻结 TamGen decoder 工程 smoke |
 | 015 | completed | 正式 Stage 1 训练前的工程耗时估算；非模型训练 |
+| 016 | failed | AllAI 工具链各组件运行成功，但 Lilly conda 版本取证适配器错误；失败证据保留 |
+| 017 | completed | 现有 `molego` 环境内 Vina fixed `score()`、Meeko、Lilly `iwdemerit` 组件及 torch/RDKit 版本兼容性通过；仅合成工程 fixture |
+| 018 | failed | 凭据已安全注入，但首个 HTTP Responses POST 返回 403；0/8 检查完成，WebSocket 未启动，失败证据保留 |
+| 019 | failed | 显式 User-Agent 后 HTTP structured response 完成；WebSocket 收包以 1011 关闭，聚合上下文检查未完成 |
+| 020 | failed | 标准顺序 lineage wire 仍在首个 WebSocket 收包时 1011；本机 Codex 显示缺少版本化 beta 握手 header |
 
 下一 EXP 编号不得在本文件中预分配；实际运行前按 `AGENTS.md` 检查 registry、日志、配置和结果目录，避免并发占号。
 
@@ -198,6 +205,31 @@ EXP-015 使用随机初始化模型和短时参数更新，只测工程吞吐。
 
 ---
 
+## 7.1 MoLego-AllAI 工程分支（无真实设计 EXP）
+
+- `molego design --design-mode allai` 已作为现有源码入口的可选路径接线，不创建独立工程或环境；协议与运行语义见 [`docs/ALLAI_DESIGN.md`](docs/ALLAI_DESIGN.md)。
+- 协议 1.3 要求响应首尾码、恰好五个单步动作和放置信息；每轮一次 propose、一次 decide，完成第 4 轮后才允许结束，最大 8 轮。当前只保留一个活动分支，但 transcript 保存 branch-local history。
+- reference 仅用于学习口袋位置、最多 15 个几何残基作用与同箱固定姿态基线；精确 canonical isomeric SMILES 复制硬拒绝，Morgan radius-2/2048 Tanimoto 仅报告。候选报告最多 10 个残基，并标记几何排序前三。
+- 当前 `vina_fixed` 后端只调用 `Vina.score()`；`glide_sp` 是显式 `BACKEND_UNAVAILABLE` 占位，不回退。TargetDiff 默认被请求，但只有调用方注入哈希验证 backend 时才使用，否则证据化回退至受约束 RDKit MMFF94s/UFF。
+- AI 碎片完成 RDKit 构建后，现强制复用 learned design 的 `RDKitStructureTool` 与 `GeometryConstraintTool` 作为 Stage 3 gate；拒绝发生在 Stage 4、Meeko、Vina 之前，检查数、能量和具体违规随候选报告返回 AI。
+- EXP-017 只证明合成 fixture 下 Vina 1.2.7、Meeko 0.7.1、Gemmi 0.7.5 与 Lilly 1.0.1 `iwdemerit` 组件能在原 `molego` 环境共存；其 Vina 数字、Lilly 结果均不是药物质量、亲和力或活性结论。完整 Lilly 多阶段 driver/query 资产未安装。
+- 源码已增加 `store=false` 的 Responses WebSocket 多 lane transport 与合成上下文 conformance runner。EXP-018 已读取仓库外凭据，但首个 HTTP Responses POST 返回 403，0/8 检查完成且 WebSocket 未启动；它不构成 provider 对话兼容性通过，也不会把当前单活动分支 episode 自动切换为 provider-state 多分支。
+- 尚未登记真实靶点、真实 TargetDiff checkpoint 或 Glide SP 设计 EXP；这些动作仍需研究者指定目标、验收口径并另行登记。EXP-018 不是靶点设计 EXP。
+
+---
+
+## 7.2 MoLego-AllAI Stage4-off 批次增量（2026-08-21）
+
+- 当前实现与验收口径以 [`docs/ALLAI_BATCH_RUNTIME.md`](docs/ALLAI_BATCH_RUNTIME.md) 为准；它覆盖 7.1 和旧 [`docs/ALLAI_DESIGN.md`](docs/ALLAI_DESIGN.md) 中“默认 Stage 4/TargetDiff-RDKit refine”和“药化指标仅报告、不形成终态门槛”的过时描述。
+- AllAI 默认完全跳过 Stage 4，Stage 3 重建坐标直接进入 Meeko 与 fixed-pose Vina；旧 Stage 4 源码分支保留但不属于当前默认链。
+- 已实现 DiffDynamic split-local 只读选择、严格终态 Vina/QED/SA/PAINS/Lipinski/Lilly 门槛、未达标继续生长、有界独立 episode 批次、批内 canonical isomeric SMILES 去重、原子 manifest 恢复及包含重试的 provider wire-attempt 总预算。
+- 当前分支增量提交为 `3ed11d0`、`664895a`、`c00e206`、`07a1225`、`b45c880`；GitHub 推送仍因本机到 `github.com:443` 连接重置而未完成。`data/contact/` 保持未跟踪且未纳入提交。
+- 当前最终工程验证：`pytest -q tests` 为 `434 passed in 6.04s`；`compileall`、两个 CLI `--help` 与 `git diff --check` 均须在交付前保持退出码 0。普通测试不构成真实分子生成或科学结果。
+- `EXP-018` 已从本地 auth JSON 安全注入凭据并运行；首个 HTTP Responses POST 返回 403，真实退出码 1，`results/EXP-018/` 已冻结为失败证据。只读诊断确认同一凭据可以读取模型目录且目录包含 `gpt-5.6-luna`，因此下一步是以显式安全 User-Agent 修复请求兼容性，并在新 EXP 重试。
+- `EXP-019` 验证显式 User-Agent 已使 HTTP Responses strict-schema 调用完成，但 WebSocket 收包以 1011 关闭。当前最小修复方向是移除非标准 wire `stream_id`，使用与 HTTP 同形的 `response.create` 和 `previous_response_id`，在单连接内顺序维护本地 lane 标签；该推断仍须新 EXP 验证。
+- `EXP-020` 去除 wire `stream_id` 后仍以相同 1011 失败，说明该变化单独不足以修复 provider。只读检查本机 `codex-cli 0.145.0` 显示 Responses WebSocket 握手包含 `OpenAI-Beta: responses_websockets=2026-02-06`，而 MoLego 尚未发送；下一次只验证这个具体差异。
+- provider 对话重试成功前不启动真实 DiffDynamic 数据 smoke、第一个分子或 seed 42/43 的两个 10 分子批次；这些后续运行都必须各自申请新 EXP，不得预占编号或覆盖失败证据。
+
 ## 8. 事实来源速查
 
 | 要确认的内容 | 权威路径 |
@@ -209,6 +241,7 @@ EXP-015 使用随机初始化模型和短时参数更新，只测工程吞吐。
 | Stage 1 全量数据 | `results/EXP-010/preprocess_stage1.json` |
 | Stage 1 训练成本 | `results/EXP-015/stage1_timing.json` |
 | Glide XP / SEA 数据契约 | [`docs/GLIDE_XP_DATA_CONTRACT.md`](docs/GLIDE_XP_DATA_CONTRACT.md) |
+| MoLego-AllAI 协议与边界 | [`docs/ALLAI_DESIGN.md`](docs/ALLAI_DESIGN.md)；EXP-016/017 结果及 planned [`EXP-018`](experiments/EXP-018_allai_provider_conversation_smoke.md) |
 | 环境实测 | `results/EXP-001/smoke_env.json`、`smoke_import.json` |
 | 研究解释 | [`RESEARCH_DIARY.md`](RESEARCH_DIARY.md) |
 | 训练设计（不等于已实现） | [`docs/TRAINING_DESIGN.md`](docs/TRAINING_DESIGN.md) |
@@ -218,7 +251,7 @@ EXP-015 使用随机初始化模型和短时参数更新，只测工程吞吐。
 
 ## 9. 维护
 
-- 最近更新：2026-08-11（Glide XP/SEA 契约、Stage1 可选监督与 Stage2 typed delta 工程接线；无新 EXP）。
+- 最近更新：2026-08-21（EXP-020 标准顺序 wire 仍 1011；证据已保留，下一步验证缺失的 Responses WebSocket beta header）。
 - 本文件只写动态事实与下一决策点；稳定执行规则只写入 `AGENTS.md`。
 - 状态变化时，先更新 §1 和相关证据章节；不得用计划替代已完成证据。
 - 下次检查：研究者决定 XP/SEA pilot 与几何弱监督基线训练的先后顺序时。
