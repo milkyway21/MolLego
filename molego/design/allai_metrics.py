@@ -16,6 +16,7 @@ from typing import Any
 from rdkit import Chem
 from rdkit.Chem import AllChem, Crippen, Descriptors, FilterCatalog, Lipinski, QED
 
+from ..constructor.action_executor import _mol_from_snapshot as _ordered_mol_from_snapshot
 from .allai_context import exact_reference_copy, reference_similarity
 from .protocol import MoleculeSnapshot
 
@@ -29,6 +30,8 @@ class AllAITerminalGateConfig:
     pains_max_alerts: int = 0
     lipinski_max_violations_exclusive: int = 1
     lilly_demerit_max_inclusive: float = 100.0
+    vina_max_worsening: float = 1.0
+    composite_min_inclusive: float = 0.55
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.qed_min_exclusive <= 1.0:
@@ -41,6 +44,13 @@ class AllAITerminalGateConfig:
             raise ValueError("lipinski_max_violations_exclusive must be positive")
         if self.lilly_demerit_max_inclusive < 0:
             raise ValueError("lilly_demerit_max_inclusive cannot be negative")
+        if not math.isfinite(self.vina_max_worsening) or self.vina_max_worsening < 0:
+            raise ValueError("vina_max_worsening must be finite and non-negative")
+        if (
+            not math.isfinite(self.composite_min_inclusive)
+            or not 0.0 <= self.composite_min_inclusive <= 1.0
+        ):
+            raise ValueError("composite_min_inclusive must be within [0, 1]")
 
 
 def _extract_lilly_demerits(lines: list[str]) -> list[float]:
@@ -59,16 +69,13 @@ def _extract_lilly_demerits(lines: list[str]) -> list[float]:
 
 
 def _mol_from_snapshot(snapshot: MoleculeSnapshot) -> Chem.Mol:
-    smiles = snapshot.atom_mapped_smiles or snapshot.canonical_smiles
-    if not smiles:
-        raise ValueError("candidate snapshot has no SMILES")
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        raise ValueError("candidate snapshot SMILES cannot be parsed")
-    for atom in mol.GetAtoms():
-        atom.SetAtomMapNum(0)
-    if mol.GetNumAtoms() != len(snapshot.atom_numbers):
-        raise ValueError("candidate snapshot atom count mismatch")
+    # SMILES branch traversal can differ from the snapshot's stable atom-map
+    # order.  Reuse the constructor reconstruction path before pairing atoms
+    # with coordinates, otherwise post-build energy and property evaluation can
+    # silently assign coordinates to the wrong elements.
+    mol = _ordered_mol_from_snapshot(snapshot)
+    if tuple(atom.GetAtomicNum() for atom in mol.GetAtoms()) != snapshot.atom_numbers:
+        raise ValueError("candidate snapshot atom order mismatch")
     if snapshot.coordinates:
         if len(snapshot.coordinates) != mol.GetNumAtoms():
             raise ValueError("candidate coordinate count mismatch")
@@ -366,6 +373,65 @@ def terminal_gate_report(
     lilly_status = lilly.get("status") if isinstance(lilly.get("status"), str) else None
     lilly_demerit = number(lilly.get("demerit_total"))
 
+    vina_delta = (
+        vina_score - reference_score
+        if vina_score is not None and reference_score is not None
+        else None
+    )
+    vina_threshold = (
+        reference_score + policy.vina_max_worsening
+        if reference_score is not None
+        else None
+    )
+
+    def unit_interval(value: float | None) -> float | None:
+        if value is None:
+            return None
+        return max(0.0, min(1.0, value))
+
+    # The fixed-pose score is used as a bounded ranking component.  A candidate
+    # may be up to ``vina_max_worsening`` kcal/mol worse than the reference, but
+    # any improvement is rewarded with the maximum component score.
+    vina_component = None
+    if vina_delta is not None:
+        if policy.vina_max_worsening == 0.0:
+            vina_component = 1.0 if vina_delta <= 0.0 else 0.0
+        else:
+            vina_component = unit_interval(
+                1.0 - max(0.0, vina_delta) / policy.vina_max_worsening
+            )
+
+    interactions_value = candidate_report.get("residue_interactions")
+    if isinstance(interactions_value, (list, tuple)):
+        interaction_total = 0.0
+        for item in interactions_value:
+            if not isinstance(item, Mapping):
+                continue
+            geometry = number(item.get("geometry_score"))
+            if geometry is not None:
+                interaction_total += max(0.0, min(1.0, geometry))
+        interaction_component = unit_interval(interaction_total / 4.0) or 0.0
+    else:
+        # A missing interaction annotation is neutral for the composite; the
+        # deterministic geometry and chemistry gates still remain mandatory.
+        interaction_component = 0.5
+
+    composite_components = {
+        "qed": unit_interval(qed),
+        "sa": unit_interval(sa),
+        "vina": vina_component,
+        "interactions": interaction_component,
+    }
+    if all(value is not None for value in composite_components.values()):
+        composite_score = (
+            0.25 * float(composite_components["qed"])
+            + 0.25 * float(composite_components["sa"])
+            + 0.35 * float(composite_components["vina"])
+            + 0.15 * float(composite_components["interactions"])
+        )
+    else:
+        composite_score = None
+
     checks = {
         "nonempty": {
             "actual": atom_count,
@@ -381,12 +447,23 @@ def terminal_gate_report(
         },
         "vina": {
             "actual": vina_score,
-            "operator": "<",
-            "threshold": reference_score,
+            "operator": "<=",
+            "threshold": vina_threshold,
+            "reference_score": reference_score,
+            "tolerance": policy.vina_max_worsening,
+            "delta_vs_reference": vina_delta,
             "pass": (
-                vina_score is not None
-                and reference_score is not None
-                and vina_score < reference_score
+                vina_delta is not None
+                and vina_delta <= policy.vina_max_worsening
+            ),
+        },
+        "composite_score": {
+            "actual": composite_score,
+            "operator": ">=",
+            "threshold": policy.composite_min_inclusive,
+            "pass": (
+                composite_score is not None
+                and composite_score >= policy.composite_min_inclusive
             ),
         },
         "qed": {
@@ -436,7 +513,15 @@ def terminal_gate_report(
     failures = (
         (not checks["nonempty"]["pass"], "EMPTY_FINAL_MOLECULE"),
         (not checks["reference_copy"]["pass"], "EXACT_REFERENCE_COPY"),
-        (not checks["vina"]["pass"], "VINA_NOT_BETTER_THAN_REFERENCE"),
+        (not checks["vina"]["pass"], "VINA_ABOVE_REFERENCE_TOLERANCE"),
+        (
+            not checks["composite_score"]["pass"],
+            (
+                "COMPOSITE_SCORE_BELOW_GATE"
+                if composite_score is not None
+                else "COMPOSITE_SCORE_UNAVAILABLE"
+            ),
+        ),
         (not checks["qed"]["pass"], "QED_BELOW_GATE"),
         (not checks["sa"]["pass"], "SA_BELOW_GATE"),
         (not checks["pains"]["pass"], "PAINS_ALERT"),
@@ -453,6 +538,12 @@ def terminal_gate_report(
             failure_codes.append(code)
     return {
         "eligible": all(bool(check["pass"]) for check in checks.values()),
+        "composite_score": composite_score,
+        "composite_components": composite_components,
+        "policy": {
+            "vina_max_worsening": policy.vina_max_worsening,
+            "composite_min_inclusive": policy.composite_min_inclusive,
+        },
         "checks": checks,
         "failure_codes": failure_codes,
     }

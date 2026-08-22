@@ -292,7 +292,124 @@ class TestMolecularActionExecutor:
         assert observation.build_status == BuildStatus.SUCCESS
         coords = observation.child_state.molecule.coordinates
         assert coords[:2] == parent.molecule.coordinates
-        assert coords[2] == (3.0, 0.0, 0.0)
+        assert coords[2] == pytest.approx((3.04, 0.0, 0.0), abs=0.05)
+
+    def test_allai_attach_clamps_far_hotspot_to_a_reasonable_new_bond(self):
+        parent = _state("CC")
+        parent = DesignState(
+            branch_id=parent.branch_id,
+            step=parent.step,
+            molecule=MoleculeSnapshot(
+                canonical_smiles="CC",
+                atom_numbers=(6, 6),
+                bonds=((0, 1, 1),),
+                coordinates=((0.0, 0.0, 0.0), (1.5, 0.0, 0.0)),
+            ),
+            pocket=parent.pocket,
+            schema_version="1.3",
+        )
+        action = MolecularAction(
+            proposal_id="P08-far",
+            branch_id="B00",
+            chemical_action=ChemicalAction.ADD_HYDROPHOBIC,
+            operation=GraphOperation.ATTACH_FRAGMENT,
+            parent_atom=1,
+            fragment_smiles="C",
+            placement_mode=PlacementMode.HOTSPOT_ALIGNED,
+            placement_hint=PlacementHint(
+                target_residue_ids=("A:LEU1",),
+                target_xyz=(20.0, 0.0, 0.0),
+                direction=(1.0, 0.0, 0.0),
+            ),
+        )
+
+        observation = MolecularActionExecutor().execute(
+            parent, action, child_branch_id="B01"
+        )
+
+        coords = observation.child_state.molecule.coordinates
+        assert coords[:2] == parent.molecule.coordinates
+        assert coords[2][0] == pytest.approx(3.04, abs=0.05)
+        assert coords[2][1:] == pytest.approx((0.0, 0.0), abs=1.0e-6)
+
+    def test_allai_second_attach_keeps_atom_mapped_parent_order_and_geometry(self):
+        first = MolecularAction(
+            proposal_id="P08-ring",
+            branch_id="B00",
+            chemical_action=ChemicalAction.ADD_AROMATIC,
+            operation=GraphOperation.ATTACH_FRAGMENT,
+            fragment_smiles="c1ccncc1",
+            placement_mode=PlacementMode.HOTSPOT_ALIGNED,
+            placement_hint=PlacementHint(
+                target_residue_ids=("A:PHE1",),
+                target_xyz=(2.0, 3.0, 4.0),
+                direction=(0.0, 0.0, 1.0),
+            ),
+        )
+        first_observation = MolecularActionExecutor().execute(
+            _state(None), first, child_branch_id="B00"
+        )
+        parent = first_observation.child_state
+        second = MolecularAction(
+            proposal_id="P08-sidechain",
+            branch_id="B00",
+            chemical_action=ChemicalAction.ADD_DONOR,
+            operation=GraphOperation.ATTACH_FRAGMENT,
+            parent_atom=4,
+            fragment_smiles="CO",
+            placement_mode=PlacementMode.HOTSPOT_ALIGNED,
+            placement_hint=PlacementHint(
+                target_residue_ids=("A:ASP2",),
+                target_xyz=(8.0, 3.0, 4.0),
+                direction=(1.0, 0.0, 0.0),
+            ),
+        )
+
+        second_observation = MolecularActionExecutor().execute(
+            parent, second, child_branch_id="B00"
+        )
+
+        child = second_observation.child_state.molecule
+        parent_count = len(parent.molecule.atom_numbers)
+        assert child.atom_numbers[:parent_count] == parent.molecule.atom_numbers
+        assert child.coordinates[:parent_count] == parent.molecule.coordinates
+        assert {
+            bond for bond in child.bonds if bond[0] < parent_count and bond[1] < parent_count
+        } == set(parent.molecule.bonds)
+
+        branched_parent = second_observation.child_state
+        third = MolecularAction(
+            proposal_id="P08-third",
+            branch_id="B00",
+            chemical_action=ChemicalAction.ADD_ACCEPTOR,
+            operation=GraphOperation.ATTACH_FRAGMENT,
+            parent_atom=2,
+            fragment_smiles="C#N",
+            placement_mode=PlacementMode.HOTSPOT_ALIGNED,
+            placement_hint=PlacementHint(
+                target_residue_ids=("A:ASN3",),
+                target_xyz=(-5.0, 3.0, 4.0),
+                direction=(-1.0, 0.0, 0.0),
+            ),
+        )
+
+        third_observation = MolecularActionExecutor().execute(
+            branched_parent, third, child_branch_id="B00"
+        )
+
+        third_child = third_observation.child_state.molecule
+        branched_count = len(branched_parent.molecule.atom_numbers)
+        assert third_child.atom_numbers[:branched_count] == (
+            branched_parent.molecule.atom_numbers
+        )
+        assert third_child.coordinates[:branched_count] == (
+            branched_parent.molecule.coordinates
+        )
+        assert {
+            bond
+            for bond in third_child.bonds
+            if bond[0] < branched_count and bond[1] < branched_count
+        } == set(branched_parent.molecule.bonds)
 
     def test_allai_first_fragment_is_translated_to_requested_target(self):
         action = MolecularAction(
@@ -335,7 +452,8 @@ class TestMolecularActionExecutor:
         )
 
         first, second = observation.child_state.molecule.coordinates
-        assert first == (4.0, 5.0, 6.0)
+        centroid = tuple((first[axis] + second[axis]) / 2.0 for axis in range(3))
+        assert centroid == pytest.approx((4.0, 5.0, 6.0), abs=1.0e-6)
         assert second[0] == pytest.approx(first[0], abs=1.0e-6)
         assert second[1] > first[1]
         assert second[2] == pytest.approx(first[2], abs=1.0e-6)

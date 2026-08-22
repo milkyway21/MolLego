@@ -100,6 +100,9 @@ def test_websocket_request_uses_responses_event_and_sanitized_log(monkeypatch):
     assert connect_kwargs["additional_headers"]["Authorization"] == (
         "Bearer never-log-this"
     )
+    assert connect_kwargs["additional_headers"]["OpenAI-Beta"] == (
+        "responses_websockets=2026-02-06"
+    )
     assert connect_kwargs["user_agent_header"] == "MoLego/0.1"
     body = json.loads(socket.sent[0])
     assert body["type"] == "response.create"
@@ -113,6 +116,57 @@ def test_websocket_request_uses_responses_event_and_sanitized_log(monkeypatch):
     assert "resp_root_private" not in serialized_log
 
 
+def test_websocket_exposes_structured_transport_boundary(monkeypatch):
+    monkeypatch.setenv("MOLEGO_TEST_API_KEY", "never-log-this")
+    socket = _FakeSocket([_completed("resp_structured_private", "READY")])
+    transport = ResponsesWebSocketTransport(
+        base_url="https://provider.example/v1",
+        model="gpt-5.6-luna",
+        api_key_env="MOLEGO_TEST_API_KEY",
+        connector=lambda *_args, **_kwargs: _ConnectionContext(socket),
+    )
+
+    result = transport.request_structured(
+        "propose", "structured prompt", _SCHEMA, "molego_allai_propose_v1"
+    )
+
+    assert result == {"marker": "READY"}
+    assert transport.wire_attempt_count == 1
+    assert json.loads(socket.sent[0])["type"] == "response.create"
+    assert "never-log-this" not in json.dumps(transport.request_log)
+
+
+def test_websocket_structured_boundary_retries_connection_failure(monkeypatch):
+    monkeypatch.setenv("MOLEGO_TEST_API_KEY", "never-log-this")
+    socket = _FakeSocket([_completed("resp_retry_private", "READY")])
+    calls = 0
+
+    def connector(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("private connection detail")
+        return _ConnectionContext(socket)
+
+    transport = ResponsesWebSocketTransport(
+        base_url="https://provider.example/v1",
+        model="gpt-5.6-luna",
+        api_key_env="MOLEGO_TEST_API_KEY",
+        max_retries=1,
+        connector=connector,
+    )
+
+    assert transport.request_structured(
+        "propose", "structured prompt", _SCHEMA, "molego_allai_propose_v1"
+    ) == {"marker": "READY"}
+    assert calls == 2
+    assert transport.wire_attempt_count == 2
+    assert transport.request_log[0]["exception_type"] == "OSError"
+    serialized_log = json.dumps(transport.request_log)
+    assert "private connection detail" not in serialized_log
+    assert "never-log-this" not in serialized_log
+
+
 @pytest.mark.parametrize("user_agent", ["", " leading", "trailing ", "bad\nvalue"])
 def test_websocket_user_agent_rejects_unsafe_values(user_agent):
     with pytest.raises(ValueError, match="user_agent"):
@@ -121,6 +175,19 @@ def test_websocket_user_agent_rejects_unsafe_values(user_agent):
             model="gpt-5.6-luna",
             api_key_env="MOLEGO_TEST_API_KEY",
             user_agent=user_agent,
+        )
+
+
+@pytest.mark.parametrize(
+    "beta_header", ["", " leading", "trailing ", "bad\r\nvalue"]
+)
+def test_websocket_beta_header_rejects_unsafe_values(beta_header):
+    with pytest.raises(ValueError, match="websocket_beta_header"):
+        ResponsesWebSocketTransport(
+            base_url="https://provider.example/v1",
+            model="gpt-5.6-luna",
+            api_key_env="MOLEGO_TEST_API_KEY",
+            websocket_beta_header=beta_header,
         )
 
 

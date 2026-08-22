@@ -609,27 +609,36 @@ class PlacementHint:
     """AI-supplied geometric intent for placing only newly created atoms."""
 
     target_residue_ids: tuple[str, ...]
-    target_xyz: tuple[float, float, float]
-    direction: tuple[float, float, float]
+    # Local-growth prompts intentionally omit absolute coordinates.  The
+    # episode runner fills an empty vector from the previous growth origin and
+    # direction before construction; the initial scaffold still supplies both
+    # vectors explicitly.
+    target_xyz: tuple[float, ...]
+    direction: tuple[float, ...]
     dihedral_deg: float | None = None
 
     def __post_init__(self) -> None:
-        if not self.target_residue_ids or len(self.target_residue_ids) > 20:
+        # An empty residue list is allowed for the initial scaffold and for
+        # local-growth wire placeholders.  The AllAI runner resolves it to a
+        # known pocket residue before evaluation; keeping the wire contract
+        # permissive is necessary because later prompts intentionally omit
+        # absolute pocket coordinates.
+        if len(self.target_residue_ids) > 20:
             raise ProtocolValidationError(
-                "placement target_residue_ids must contain 1-20 residues"
+                "placement target_residue_ids must contain 0-20 residues"
             )
         if len(self.target_residue_ids) != len(set(self.target_residue_ids)):
             raise ProtocolValidationError("placement residue ids must be unique")
         for residue_id in self.target_residue_ids:
             _require_id(residue_id, "placement target_residue_id")
-        if len(self.target_xyz) != 3 or len(self.direction) != 3:
+        if len(self.target_xyz) not in {0, 3} or len(self.direction) not in {0, 3}:
             raise ProtocolValidationError(
-                "placement target_xyz and direction must have 3 values"
+                "placement target_xyz and direction must have 0 or 3 values"
             )
         for value in (*self.target_xyz, *self.direction):
             _finite_number(value, "placement geometry")
         norm = math.sqrt(sum(float(value) ** 2 for value in self.direction))
-        if norm <= 1e-8:
+        if self.direction and norm <= 1e-8:
             raise ProtocolValidationError("placement direction must be non-zero")
         if self.dihedral_deg is not None:
             _finite_number(self.dihedral_deg, "placement dihedral_deg")
@@ -755,6 +764,19 @@ class MolecularAction:
             if index is not None and (not isinstance(index, int) or index < 0):
                 raise ProtocolValidationError("atom indices must be non-negative")
         _json_safe(self.metadata, "action metadata")
+        phase = self.metadata.get("phase") if isinstance(self.metadata, Mapping) else None
+        if phase is not None and phase not in {"MAIN_CHAIN", "SIDECHAIN"}:
+            raise ProtocolValidationError("action metadata phase is invalid")
+        sidechain_index = (
+            self.metadata.get("sidechain_index")
+            if isinstance(self.metadata, Mapping) else None
+        )
+        if sidechain_index is not None and (
+            isinstance(sidechain_index, bool)
+            or not isinstance(sidechain_index, int)
+            or not 0 <= sidechain_index <= 8
+        ):
+            raise ProtocolValidationError("action metadata sidechain_index is invalid")
         _require_supported_schema(self.schema_version)
         if self.schema_version not in {"1.2", "1.3"} and (
             self.target_opportunity_ids or self.expected_interaction_delta is not None

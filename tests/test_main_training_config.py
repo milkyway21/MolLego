@@ -12,6 +12,7 @@ from scripts.main import (
     _amp_dtype_from_precision,
     _build_evaluation_tools,
     _parse_pdb_pocket,
+    _resolve_allai_batch_dir,
     _resolve_stage1_processed_root,
     _stage_training_config,
     load_config,
@@ -27,13 +28,17 @@ def test_nested_stage_config_overrides_legacy_training_keys() -> None:
         "batch_size": 8,
         "stage1": {"epochs": 3, "lr": 5e-5, "batch_size": 2},
     }
-
     assert _stage_training_config(config, 1) == {
         "epochs": 3,
         "lr": 5e-5,
         "batch_size": 2,
     }
 
+
+def test_allai_without_exp_id_uses_local_dev_batch_directory() -> None:
+    assert _resolve_allai_batch_dir(None, "test0-ten") == (
+        main_module.Path("results/local_dev/allai/batches/test0-ten")
+    )
 
 def test_stage_config_has_safe_hardware_aware_fallbacks() -> None:
     assert _stage_training_config({}, 1)["batch_size"] == 4

@@ -1209,6 +1209,62 @@ ALL_FRAGMENT_CATEGORIES = {
 }
 
 
+def build_allai_fragment_catalog(*, limit: int = 48) -> list[dict[str, object]]:
+    """Build a deterministic, prompt-sized catalog for the AllAI renderer.
+
+    The full vocabulary remains available to the planner.  This adapter only
+    exposes a stable compact view so a provider can reference an existing
+    fragment by ID instead of inventing a new SMILES string.
+    """
+
+    if limit < 1:
+        return []
+    catalog: list[dict[str, object]] = []
+    seen: set[tuple[str, str]] = set()
+    entries: list[dict[str, object]] = []
+    for category, fragments in ALL_FRAGMENT_CATEGORIES.items():
+        for fragment in fragments:
+            key = (str(fragment.name), str(fragment.smiles))
+            if key in seen:
+                continue
+            seen.add(key)
+            pharmacophore = fragment.pharmacophore or {}
+            roles = [name for name, enabled in pharmacophore.items() if enabled]
+            entries.append({
+                "fragment_id": fragment.name,
+                "smiles": fragment.smiles,
+                "category": category,
+                "fragment_type": category,
+                "class": fragment.chemical_action_type.value
+                if fragment.chemical_action_type is not None else category,
+                "role": "+".join(roles) or fragment.h_bond_type,
+                "attachment_atoms": list(fragment.attachment_points) or [0],
+                "allowed_phases": ["MAIN_CHAIN", "SIDECHAIN"],
+                "applicable_positions": ["main_chain", "sidechain"],
+                "shared_edge": (
+                    category == "fused_ring"
+                    or fragment.chemical_action_type is ChemicalAction.FUSE_RING
+                ),
+            })
+    # Keep the compact contract useful for the small linker atoms that are
+    # commonly proposed by the existing deterministic smoke transport, while
+    # retaining the original category order for the remaining vocabulary.
+    priority_smiles = ("C", "N", "O", "F", "C#N", "CC", "CCC")
+    priority = [
+        item for smiles in priority_smiles
+        for item in entries
+        if item["smiles"] == smiles
+    ]
+    priority_keys = {
+        (str(item["fragment_id"]), str(item["smiles"])) for item in priority
+    }
+    ordered = priority + [
+        item for item in entries
+        if (str(item["fragment_id"]), str(item["smiles"])) not in priority_keys
+    ]
+    return ordered[:limit]
+
+
 def build_comprehensive_vocab(vocab, generate_conformers: bool = True) -> int:
     """
     将所有碎片分类添加到词汇库中。跳过已存在的同名或同 SMILES 碎片以去重。

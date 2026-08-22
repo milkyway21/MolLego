@@ -48,6 +48,8 @@ class AllAIComplexContext:
         fragment_guidance: str,
         reference_fixed_score: float | None,
     ) -> dict[str, Any]:
+        from ..planner.fragment_database import build_allai_fragment_catalog
+
         return {
             "objective": dict(objective),
             "reference": {
@@ -63,6 +65,7 @@ class AllAIComplexContext:
             },
             "reference_interactions": list(self.reference_interactions),
             "fragment_guidance": fragment_guidance,
+            "fragment_catalog": build_allai_fragment_catalog(limit=48),
             "pocket_residues": list(self.pocket_residues),
         }
 
@@ -194,6 +197,8 @@ def aggregate_interactions(
     pair_records: Sequence[Mapping[str, Any]],
     *,
     limit: int,
+    minimum_geometry_score: float = 0.0,
+    strong_score_threshold: float | None = None,
 ) -> tuple[dict[str, Any], ...]:
     """Rank residue interactions by deterministic geometry support."""
 
@@ -213,6 +218,7 @@ def aggregate_interactions(
             "interaction_count": 0,
             "interaction_types": set(),
             "minimum_distance_A": distance,
+            "ligand_atom_indices": set(),
         })
         entry["geometry_score"] = max(float(entry["geometry_score"]), score)
         entry["interaction_count"] = int(entry["interaction_count"]) + 1
@@ -220,6 +226,9 @@ def aggregate_interactions(
         entry["minimum_distance_A"] = min(
             float(entry["minimum_distance_A"]), distance
         )
+        ligand_atom_index = record.get("ligand_atom_index")
+        if isinstance(ligand_atom_index, int):
+            entry["ligand_atom_indices"].add(ligand_atom_index)
     ranked = sorted(
         grouped.values(),
         key=lambda item: (
@@ -230,11 +239,22 @@ def aggregate_interactions(
     )[:limit]
     output: list[dict[str, Any]] = []
     for index, entry in enumerate(ranked):
+        if float(entry["geometry_score"]) < minimum_geometry_score:
+            continue
+        if strong_score_threshold is None:
+            strong = index < 3
+        else:
+            strong = float(entry["geometry_score"]) >= strong_score_threshold
         output.append({
             **entry,
             "interaction_types": sorted(entry["interaction_types"]),
-            "strong_geometric_support": index < 3,
-            "strength_semantics": "top3_deterministic_geometry_not_energy",
+            "ligand_atom_indices": sorted(entry["ligand_atom_indices"]),
+            "strong_geometric_support": strong,
+            "strength_semantics": (
+                "score_threshold_deterministic_geometry_not_energy"
+                if strong_score_threshold is not None
+                else "top3_deterministic_geometry_not_energy"
+            ),
         })
     return tuple(output)
 

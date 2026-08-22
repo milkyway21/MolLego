@@ -181,6 +181,9 @@ def _run(config: MappingJSON) -> MappingJSON:
     websocket_transport = ResponsesWebSocketTransport(
         **common,
         store=False,
+        websocket_beta_header=str(provider.get(
+            "websocket_beta_header", "responses_websockets=2026-02-06"
+        )),
         max_events_per_drain=int(provider["max_events_per_drain"]),
     )
     tokens = ConversationProbeTokens.from_seed(

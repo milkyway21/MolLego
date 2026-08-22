@@ -13,6 +13,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .openai_transport import (
     OpenAICompatibleTransport,
+    ProviderTransportError,
+    ProviderWireBudgetExceeded,
     StructuredProviderResponse,
     _REASONING_EFFORTS,
     _DEFAULT_USER_AGENT,
@@ -23,6 +25,7 @@ from .openai_transport import (
 
 
 _STREAM_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,256}$")
+_DEFAULT_WEBSOCKET_BETA_HEADER = "responses_websockets=2026-02-06"
 
 
 class _WebSocket(Protocol):
@@ -31,7 +34,7 @@ class _WebSocket(Protocol):
     def recv(self, timeout: float | None = None) -> str | bytes: ...
 
 
-class ResponsesWebSocketError(RuntimeError):
+class ResponsesWebSocketError(ProviderTransportError):
     """Sanitized provider error without raw prompt or provider message text."""
 
     def __init__(
@@ -64,8 +67,12 @@ class ResponsesWebSocketTransport:
         max_request_bytes: int = 4_000_000,
         max_response_bytes: int = 4_000_000,
         max_events_per_drain: int = 10_000,
+        max_retries: int = 1,
+        max_wire_attempts: int | None = None,
+        initial_wire_attempts: int = 0,
         allow_insecure_http: bool = False,
         user_agent: str = _DEFAULT_USER_AGENT,
+        websocket_beta_header: str = _DEFAULT_WEBSOCKET_BETA_HEADER,
         connector: Callable[..., Any] | None = None,
     ) -> None:
         validated = _validate_base_url(
@@ -81,13 +88,27 @@ class ResponsesWebSocketTransport:
             raise ValueError("store must be a boolean")
         if max_output_tokens is not None and not 1 <= max_output_tokens <= 128_000:
             raise ValueError("max_output_tokens must be in [1, 128000]")
-        if not 0 < timeout_seconds <= 300:
-            raise ValueError("timeout_seconds must be in (0, 300]")
+        if not 0 < timeout_seconds <= 3600:
+            raise ValueError("timeout_seconds must be in (0, 3600]")
         if min(max_request_bytes, max_response_bytes) < 64:
             raise ValueError("request/response limits must be at least 64 bytes")
         if not 1 <= max_events_per_drain <= 100_000:
             raise ValueError("max_events_per_drain must be in [1, 100000]")
+        if not 0 <= max_retries <= 3:
+            raise ValueError("max_retries must be in [0, 3]")
+        if max_wire_attempts is not None and max_wire_attempts < 1:
+            raise ValueError("max_wire_attempts must be positive")
+        if initial_wire_attempts < 0:
+            raise ValueError("initial_wire_attempts cannot be negative")
+        if (
+            max_wire_attempts is not None
+            and initial_wire_attempts > max_wire_attempts
+        ):
+            raise ValueError("initial_wire_attempts cannot exceed max_wire_attempts")
         user_agent = _validate_user_agent(user_agent)
+        websocket_beta_header = _validate_websocket_beta_header(
+            websocket_beta_header
+        )
         self.base_url = validated
         self.websocket_url = _responses_websocket_url(validated)
         self.model = model
@@ -99,9 +120,67 @@ class ResponsesWebSocketTransport:
         self.max_request_bytes = max_request_bytes
         self.max_response_bytes = max_response_bytes
         self.max_events_per_drain = max_events_per_drain
+        self.max_retries = max_retries
+        self.max_wire_attempts = max_wire_attempts
         self.user_agent = user_agent
+        self.websocket_beta_header = websocket_beta_header
         self._connector = connector
+        self._wire_attempt_count = initial_wire_attempts
         self.request_log: list[dict[str, Any]] = []
+
+    @property
+    def wire_attempt_count(self) -> int:
+        """Return all WebSocket response.create attempts."""
+
+        return self._wire_attempt_count
+
+    def request_structured(
+        self,
+        phase: str,
+        prompt: str,
+        schema: Mapping[str, Any],
+        schema_name: str,
+    ) -> Mapping[str, Any]:
+        """Run one bounded structured request for the AllAI transport boundary."""
+
+        last_error: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            if (
+                self.max_wire_attempts is not None
+                and self._wire_attempt_count >= self.max_wire_attempts
+            ):
+                raise ProviderWireBudgetExceeded(
+                    "provider wire-attempt budget exhausted"
+                )
+            self._wire_attempt_count += 1
+            stream_id = f"{phase}.{self._wire_attempt_count}"
+            try:
+                with self.open() as session:
+                    session.send_structured(
+                        phase=phase,
+                        stream_id=stream_id,
+                        prompt=prompt,
+                        schema=schema,
+                        schema_name=schema_name,
+                    )
+                    response = session.receive_structured({stream_id})[stream_id]
+                return response.payload
+            except ResponsesWebSocketError:
+                raise
+            except Exception as exc:
+                last_error = exc
+                self.request_log.append({
+                    "phase": phase,
+                    "surface": "responses_websocket",
+                    "provider_host": urlsplit(self.base_url).hostname,
+                    "attempt": attempt + 1,
+                    "status": "connection_error",
+                    **_connection_error_metadata(exc),
+                })
+                if attempt < self.max_retries:
+                    continue
+        assert last_error is not None
+        raise ResponsesWebSocketError("connection_error") from last_error
 
     @contextmanager
     def open(self) -> Iterator[ResponsesWebSocketSession]:
@@ -115,7 +194,10 @@ class ResponsesWebSocketTransport:
         connector = self._connector or _load_websocket_connector()
         with connector(
             self.websocket_url,
-            additional_headers={"Authorization": f"Bearer {api_key}"},
+            additional_headers={
+                "Authorization": f"Bearer {api_key}",
+                "OpenAI-Beta": self.websocket_beta_header,
+            },
             user_agent_header=self.user_agent,
             open_timeout=self.timeout_seconds,
             close_timeout=min(self.timeout_seconds, 10.0),
@@ -306,6 +388,20 @@ def _validate_stream_id(stream_id: str) -> None:
         )
 
 
+def _validate_websocket_beta_header(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= 256
+        or value != value.strip()
+        or any(not 0x20 <= ord(character) <= 0x7E for character in value)
+    ):
+        raise ValueError(
+            "websocket_beta_header must be 1-256 visible ASCII characters "
+            "without edge spaces"
+        )
+    return value
+
+
 def _decode_event(raw: bytes) -> Mapping[str, Any]:
     try:
         event = json.loads(raw)
@@ -341,3 +437,16 @@ def _event_error(event: Mapping[str, Any]) -> ResponsesWebSocketError:
 def _safe_error_code(value: str) -> str:
     sanitized = re.sub(r"[^A-Za-z0-9_.-]", "_", value)[:80]
     return sanitized or "provider_error"
+
+
+def _connection_error_metadata(exc: Exception) -> dict[str, Any]:
+    """Return non-message diagnostics safe for persisted request evidence."""
+
+    metadata: dict[str, Any] = {"exception_type": type(exc).__name__[:80]}
+    close_code = getattr(exc, "code", None)
+    received = getattr(exc, "rcvd", None)
+    if close_code is None and received is not None:
+        close_code = getattr(received, "code", None)
+    if isinstance(close_code, int):
+        metadata["close_code"] = close_code
+    return metadata

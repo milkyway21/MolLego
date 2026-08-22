@@ -70,8 +70,13 @@ class ValenceChecker:
         violations = []
         bond_counts = {}
         for a1, a2, order in bonds:
-            # Protocol bond order 4 is an aromatic marker, not a quadruple bond.
-            valence_order = 1.5 if order == 4 else order
+            # Protocol bond order 4 is an aromatic marker, not a numerical
+            # valence contribution.  Count it as one graph edge here so fused
+            # aromatic atoms with three aromatic neighbours are not rejected
+            # as valence 4.5.  Exact aromatic valence and sanitize decisions
+            # belong to RDKitStructureTool, which runs as the required Tier-0
+            # gate before this coarse geometry checker.
+            valence_order = 1 if order == 4 else order
             bond_counts[a1] = bond_counts.get(a1, 0.0) + valence_order
             bond_counts[a2] = bond_counts.get(a2, 0.0) + valence_order
 
@@ -433,6 +438,7 @@ class ConformationalEnergyEstimator:
         cls,
         coords: torch.Tensor,
         bonds: list[tuple[int, int, int]],
+        atom_types: Optional[list[int]] = None,
         k_bond: float = 300.0,     # kcal/mol/Å²
         k_angle: float = 50.0,     # kcal/mol/rad²
         bond_rest: float = 1.5,    # Å
@@ -443,15 +449,28 @@ class ConformationalEnergyEstimator:
         N = coords.shape[0]
 
         # 1. 键伸缩能
-        for a1, a2, _ in bonds:
+        bond_orders: dict[tuple[int, int], int] = {}
+        for a1, a2, order in bonds:
             if max(a1, a2) >= N:
                 continue
+            bond_orders[(min(a1, a2), max(a1, a2))] = order
             dist = (coords[a1] - coords[a2]).norm().item()
-            conf_energy += 0.5 * k_bond * (dist - bond_rest) ** 2
+            expected_length = bond_rest
+            if atom_types is not None and max(a1, a2) < len(atom_types):
+                _, _, expected_length = BondGeometryValidator.get_expected_bond_length(
+                    atom_types[a1], atom_types[a2], order
+                )
+            else:
+                expected_length = {
+                    1: bond_rest,
+                    2: 1.34,
+                    3: 1.20,
+                    4: 1.40,
+                }.get(order, bond_rest)
+            conf_energy += 0.5 * k_bond * (dist - expected_length) ** 2
 
         # 2. 键角弯曲能
         angles = cls._infer_angles(bonds, N)
-        angle_rest_rad = angle_rest * math.pi / 180.0
         for a, c, b in angles:
             if max(a, b, c) >= N:
                 continue
@@ -462,7 +481,20 @@ class ConformationalEnergyEstimator:
                 continue
             cos_angle = torch.dot(v1, v2) / (n1 * n2 + 1e-8)
             angle_rad = torch.acos(cos_angle.clamp(-1, 1)).item()
-            conf_energy += 0.5 * k_angle * (angle_rad - angle_rest_rad) ** 2
+            incident_orders = (
+                bond_orders.get((min(a, c), max(a, c)), 1),
+                bond_orders.get((min(b, c), max(b, c)), 1),
+            )
+            if 3 in incident_orders:
+                expected_angle = 180.0
+            elif any(order in {2, 4} for order in incident_orders):
+                expected_angle = 120.0
+            else:
+                expected_angle = angle_rest
+            expected_angle_rad = expected_angle * math.pi / 180.0
+            conf_energy += 0.5 * k_angle * (
+                angle_rad - expected_angle_rad
+            ) ** 2
 
         # 简化应变能（环张力估算）
         strain_energy = max(0, conf_energy - 20.0)
@@ -772,7 +804,9 @@ class GeometryEnergyConstraintEngine(nn.Module):
             result.passed_checks += 1
 
         # 5. 构象/应变能
-        conf_energy, strain_energy = ConformationalEnergyEstimator.estimate(coords, bonds)
+        conf_energy, strain_energy = ConformationalEnergyEstimator.estimate(
+            coords, bonds, atom_types=atom_types
+        )
         result.conformational_energy = conf_energy
         result.strain_energy = strain_energy
 

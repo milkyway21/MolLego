@@ -13,6 +13,7 @@ from typing import Sequence
 
 from rdkit import Chem
 
+from ..constructor.action_executor import _mol_from_snapshot
 from ..design.protocol import MoleculeSnapshot
 
 
@@ -49,14 +50,7 @@ class PreparationResult:
 def molecule_from_snapshot(snapshot: MoleculeSnapshot) -> Chem.Mol:
     """Rebuild an RDKit molecule with the snapshot atom order and coordinates."""
 
-    smiles = snapshot.atom_mapped_smiles or snapshot.canonical_smiles
-    if not smiles:
-        raise ValueError("snapshot has no molecular graph")
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        raise ValueError("snapshot SMILES cannot be parsed")
-    for atom in mol.GetAtoms():
-        atom.SetAtomMapNum(0)
+    mol = _mol_from_snapshot(snapshot)
     if mol.GetNumAtoms() != len(snapshot.atom_numbers):
         raise ValueError("snapshot graph and atom count disagree")
     if len(snapshot.coordinates) != mol.GetNumAtoms():

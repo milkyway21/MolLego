@@ -288,7 +288,8 @@ class AllAIBatchRunner:
                 continue
 
             after = self._provider_count(manifest)
-            smiles = outcome.canonical_isomeric_smiles.strip()
+            raw_smiles = outcome.canonical_isomeric_smiles
+            smiles = raw_smiles.strip() if isinstance(raw_smiles, str) else ""
             gate = dict(outcome.terminal_gate)
             gate_eligible = gate.get("eligible") is True
             failure_codes = tuple(

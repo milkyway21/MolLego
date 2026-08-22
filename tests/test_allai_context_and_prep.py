@@ -6,9 +6,11 @@ from rdkit.Chem import AllChem
 from molego.affinity.meeko_prep import (
     MeekoLigandPreparer,
     PreparationStatus,
+    molecule_from_snapshot,
     receptor_contains_pocket_frame,
 )
 from molego.constructor.action_executor import snapshot_from_mol
+from molego.design.protocol import MoleculeSnapshot
 from molego.design.allai_context import (
     aggregate_interactions,
     build_allai_complex_context,
@@ -58,6 +60,45 @@ def test_meeko_writes_ligand_pdbqt_from_fixed_snapshot(tmp_path):
     assert result.status == PreparationStatus.SUCCESS
     assert output.is_file()
     assert "ROOT" in output.read_text(encoding="utf-8")
+
+
+def test_meeko_rebuild_preserves_branched_snapshot_atom_order_bonds_and_coordinates():
+    coordinates = tuple(
+        (float(index), float(index) + 0.25, float(index) - 0.5)
+        for index in range(8)
+    )
+    snapshot = MoleculeSnapshot(
+        canonical_smiles="OCc1ccccn1",
+        atom_mapped_smiles=(
+            "[cH:1]1[cH:2][cH:3][n:4][c:5]([CH2:7][OH:8])[cH:6]1"
+        ),
+        atom_numbers=(6, 6, 6, 7, 6, 6, 6, 8),
+        bonds=(
+            (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 4, 4),
+            (4, 5, 4), (5, 0, 4), (6, 7, 1), (4, 6, 1),
+        ),
+        coordinates=coordinates,
+    )
+
+    rebuilt = molecule_from_snapshot(snapshot)
+
+    assert tuple(atom.GetAtomicNum() for atom in rebuilt.GetAtoms()) == (
+        snapshot.atom_numbers
+    )
+    rebuilt_bonds = {
+        (
+            bond.GetBeginAtomIdx(),
+            bond.GetEndAtomIdx(),
+            4 if bond.GetIsAromatic() else int(bond.GetBondTypeAsDouble()),
+        )
+        for bond in rebuilt.GetBonds()
+    }
+    assert rebuilt_bonds == set(snapshot.bonds)
+    conformer = rebuilt.GetConformer()
+    assert tuple(
+        tuple(float(value) for value in conformer.GetAtomPosition(index))
+        for index in range(rebuilt.GetNumAtoms())
+    ) == coordinates
 
 
 def test_matching_frame_validation_uses_receptor_bounds(tmp_path):

@@ -18,6 +18,7 @@ from ..design.protocol import (
     MolecularAction,
     MoleculeSnapshot,
 )
+from .constraint_engine import BondGeometryValidator
 
 
 class ActionExecutionError(ValueError):
@@ -44,18 +45,29 @@ def _mol_from_snapshot(snapshot: MoleculeSnapshot) -> Chem.Mol:
     if mol is None:
         raise InvalidStructureError("parent molecule cannot be parsed")
     if snapshot.atom_mapped_smiles:
-        # Removing atom maps through a non-canonical SMILES round trip keeps
-        # snapshot atom order while restoring ordinary implicit-H semantics.
-        # Clearing explicit H counts directly would incorrectly turn aromatic
-        # [nH] atoms into pyridine-like [n] atoms.
+        atom_maps = [atom.GetAtomMapNum() for atom in mol.GetAtoms()]
+        expected_maps = list(range(1, mol.GetNumAtoms() + 1))
+        if sorted(atom_maps) != expected_maps:
+            raise InvalidStructureError(
+                "parent atom mapping is not a complete 1-based permutation"
+            )
+        # SMILES branch traversal is not the snapshot atom order. Restore the
+        # explicit 1-based atom-map order before pairing the graph with the
+        # snapshot coordinates retained by AllAI Stage3.
+        mol = Chem.RenumberAtoms(
+            mol,
+            sorted(range(mol.GetNumAtoms()), key=lambda index: atom_maps[index]),
+        )
         for atom in mol.GetAtoms():
             atom.SetAtomMapNum(0)
-        unmapped_smiles = Chem.MolToSmiles(
-            mol, canonical=False, isomericSmiles=True
-        )
-        mol = Chem.MolFromSmiles(unmapped_smiles)
-        if mol is None:
-            raise InvalidStructureError("parent atom mapping cannot be removed")
+            is_aromatic_nh = (
+                atom.GetIsAromatic()
+                and atom.GetAtomicNum() == 7
+                and atom.GetNumExplicitHs() > 0
+            )
+            if not is_aromatic_nh:
+                atom.SetNumExplicitHs(0)
+                atom.SetNoImplicit(False)
     try:
         Chem.SanitizeMol(mol)
     except Exception as exc:
@@ -477,13 +489,6 @@ class MolecularActionExecutor:
                 )
             else:
                 anchor = min(max(action.fragment_atom, 0), len(coords) - 1)
-            source = coords[anchor]
-            delta = tuple(target[axis] - source[axis] for axis in range(3))
-            coords = [
-                tuple(coord[axis] + delta[axis] for axis in range(3))
-                for coord in coords
-            ]
-            coords[anchor] = target
             _orient_coordinates(
                 coords,
                 anchor=anchor,
@@ -491,6 +496,15 @@ class MolecularActionExecutor:
                 direction=hint.direction,
                 dihedral_deg=hint.dihedral_deg,
             )
+            centroid = tuple(
+                sum(coord[axis] for coord in coords) / len(coords)
+                for axis in range(3)
+            )
+            delta = tuple(target[axis] - centroid[axis] for axis in range(3))
+            coords = [
+                tuple(coord[axis] + delta[axis] for axis in range(3))
+                for coord in coords
+            ]
             return tuple(coords)
 
         if len(coords) <= parent_count:
@@ -500,6 +514,31 @@ class MolecularActionExecutor:
                 action.fragment_smiles or "", action.fragment_atom
             )
             anchor = parent_count + fragment_anchor
+            if action.parent_atom is None:
+                return tuple(coords)
+            parent_anchor = tuple(coords[action.parent_atom])
+            toward_target = tuple(
+                target[axis] - parent_anchor[axis] for axis in range(3)
+            )
+            if math.sqrt(_dot(toward_target, toward_target)) <= 1.0e-8:
+                toward_target = tuple(float(value) for value in hint.direction)
+            direction_to_target = _unit(toward_target)
+            parent_atomic_num = edited.GetAtomWithIdx(
+                action.parent_atom
+            ).GetAtomicNum()
+            fragment_atomic_num = edited.GetAtomWithIdx(anchor).GetAtomicNum()
+            _, _, ideal_bond_length = (
+                BondGeometryValidator.get_expected_bond_length(
+                    parent_atomic_num,
+                    fragment_atomic_num,
+                    action.bond_type,
+                )
+            )
+            target = tuple(
+                parent_anchor[axis]
+                + direction_to_target[axis] * ideal_bond_length
+                for axis in range(3)
+            )
         else:
             anchor = parent_count
         source = coords[anchor]
